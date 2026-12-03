@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sophira Explorer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div class="explorer-window">
+        <header class="toolbar">
+            <div class="nav-controls">
+                <button id="btn-back" class="tool-btn" title="Voltar">⬅</button>
+                <button id="btn-new-folder" class="tool-btn" title="Nova Pasta">📁+</button>
+            </div>
+            <div class="address-bar">
+                <span class="root-label">storage/</span>
+                <input type="text" id="current-path" readonly value="">
+            </div>
+            <form id="upload-form" class="inline-upload">
+                <input type="file" id="file-input" required style="display:none;">
+                <label for="file-input" class="tool-btn upload-label">📤 Upload</label>
+                <button type="submit" id="btn-submit-upload" style="display:none;"></button>
+            </form>
+        </header>
+
+        <main class="file-view">
+            <div id="explorer-grid" class="explorer-grid">
+                </div>
+        </main>
+
+        <footer class="statusbar">
+            <div class="status-left">
+                <span id="item-counter">0 itens encontrados</span>
+            </div>
+            
+            <div class="storage-widget">
+                <span id="storage-text">Calculando espaço...</span>
+                <div class="progress-bar-container">
+                    <div id="storage-progress" class="progress-bar-fill" style="width: 0%"></div>
+                </div>
+            </div>
+            
+            <span>Homelab Embedded // Max Perf</span>
+        </footer>
+    </div>
+
+    <div id="media-modal" class="modal">
+        <span class="modal-close" id="modal-close">&times;</span>
+        <div id="modal-body">
+            </div>
+        <div id="modal-title" class="modal-title"></div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

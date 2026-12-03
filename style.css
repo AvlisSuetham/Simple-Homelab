@@ -1,0 +1,202 @@
+:root {
+    --bg-window: #0c0e14;
+    --bg-toolbar: #141824;
+    --bg-view: #10121d;
+    --border-color: #22293f;
+    --text-main: #d1d5db;
+    --cyan-accent: #00f0ff;
+    --pink-accent: #ff007f;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    background-color: #050608;
+    color: var(--text-main);
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 13px;
+    padding: 15px;
+}
+
+/* Janela Principal */
+.explorer-window {
+    background-color: var(--bg-window);
+    border: 1px solid var(--border-color);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - 30px);
+}
+
+/* Barra de Ferramentas */
+.toolbar {
+    background-color: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border-color);
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.nav-controls { display: flex; gap: 4px; }
+.tool-btn {
+    background: #1c2135; border: 1px solid var(--border-color); color: var(--text-main);
+    padding: 5px 12px; cursor: pointer; font-weight: bold; border-radius: 2px;
+}
+.tool-btn:hover { border-color: var(--cyan-accent); color: var(--cyan-accent); }
+.upload-label { display: inline-block; font-size: 12px; }
+
+.address-bar {
+    background-color: var(--bg-view); border: 1px solid var(--border-color);
+    flex-grow: 1; display: flex; align-items: center; padding: 4px 8px;
+}
+.root-label { color: var(--pink-accent); font-weight: bold; margin-right: 4px; font-family: monospace;}
+#current-path { background: transparent; border: none; color: var(--text-main); font-family: monospace; width: 100%; outline: none; }
+
+/* NOVO: Grid de Ícones Grandes (Estilo Windows Explorer) */
+.file-view {
+    background-color: var(--bg-view);
+    flex-grow: 1;
+    overflow-y: auto;
+    padding: 20px;
+}
+
+.explorer-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(110px, 110px));
+    gap: 20px;
+    justify-content: center;
+}
+
+.grid-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 10px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+}
+.grid-item:hover {
+    background-color: rgba(0, 240, 255, 0.05);
+    border-color: rgba(0, 240, 255, 0.2);
+}
+
+/* Ícones Grandes */
+.item-icon {
+    font-size: 40px;
+    margin-bottom: 8px;
+    line-height: 1;
+    transition: transform 0.1s ease;
+}
+.grid-item:hover .item-icon { transform: scale(1.05); }
+.item-folder { color: #f4b400; text-shadow: 0 0 10px rgba(244, 180, 0, 0.2); }
+.item-file { color: #5f9ea0; }
+.item-media { color: var(--cyan-accent); text-shadow: 0 0 10px rgba(0, 240, 255, 0.3); }
+
+.item-name {
+    font-size: 12px;
+    word-break: break-all;
+    display: -webkit-box;
+    -webkit-line-clamp: 2; /* Tranca o nome em no máximo 2 linhas */
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    color: var(--text-main);
+}
+
+/* Botão Flutuante de Deletar (Aparece no Hover) */
+.btn-quick-delete {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    background: var(--pink-accent);
+    color: white;
+    border: none;
+    border-radius: 2px;
+    width: 18px;
+    height: 18px;
+    font-size: 10px;
+    font-weight: bold;
+    cursor: pointer;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+}
+.grid-item:hover .btn-quick-delete { display: flex; }
+
+/* NOVO: Modal de Visualização (Lightbox) */
+.modal {
+    display: none;
+    position: fixed;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background-color: rgba(5, 6, 8, 0.95);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+}
+.modal-content {
+    max-width: 90%;
+    max-height: 80vh;
+    box-shadow: 0 0 30px rgba(0,0,0,0.8);
+    border: 1px solid var(--border-color);
+}
+.modal-close {
+    position: absolute;
+    top: 20px; right: 30px;
+    font-size: 30px; color: var(--pink-accent);
+    cursor: pointer; font-weight: bold;
+}
+.modal-title {
+    margin-top: 15px; color: var(--text-main); font-family: monospace; font-size: 14px;
+}
+
+/* Rodapé */
+.statusbar {
+    background-color: var(--bg-toolbar); border-top: 1px solid var(--border-color);
+    padding: 4px 12px; display: flex; justify-content: space-between; font-size: 11px; color: #626d8a;
+}
+
+/* Customização da Barra de Status e Armazenamento */
+.statusbar {
+    background-color: var(--bg-toolbar);
+    border-top: 1px solid var(--border-color);
+    padding: 6px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: #626d8a;
+}
+
+.storage-widget {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(5, 6, 8, 0.4);
+    padding: 2px 8px;
+    border: 1px solid rgba(34, 41, 63, 0.6);
+}
+
+#storage-text {
+    font-family: monospace;
+    color: var(--text-main);
+}
+
+.progress-bar-container {
+    width: 120px;
+    height: 6px;
+    background-color: #1a1f33;
+    border-radius: 1px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.05);
+}
+
+.progress-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--cyan-accent), var(--pink-accent));
+    box-shadow: 0 0 8px var(--cyan-accent);
+    transition: width 0.4s cubic-bezier(0.1, 0.8, 0.25, 1);
+}
