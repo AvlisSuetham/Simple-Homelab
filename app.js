@@ -9,6 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const fileInput = document.getElementById('file-input');
     const uploadForm = document.getElementById('upload-form');
     const btnCompress = document.getElementById('btn-compress');
+    const btnNewFile = document.getElementById('btn-new-file');
 
     // Elementos do Modal de Compactação
     const compressModal = document.getElementById('compress-modal');
@@ -88,6 +89,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     itemDiv.setAttribute('data-name', item.name);
                     itemDiv.setAttribute('data-type', item.type);
                     itemDiv.setAttribute('data-category', item.category);
+                    itemDiv.setAttribute('data-editable', item.editable ? '1' : '0');
 
                     const fileUrl = `storage/${currentPath ? currentPath + '/' : ''}${encodeURIComponent(item.name)}`;
                     let previewHtml = '';
@@ -156,6 +158,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (type === 'directory') {
                     currentPath = currentPath ? `${currentPath}/${name}` : name;
                     loadDirectory();
+                } else if (this.getAttribute('data-editable') === '1') {
+                    openEditor(name);
                 } else if (category === 'Imagens') {
                     openMediaModal(`<img src="${fileUrl}" class="modal-content">`, name);
                 } else if (category === 'Vídeos') {
@@ -551,6 +555,223 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    // ---------- Editor de texto/código ----------
+    const editorModal = document.getElementById('editor-modal');
+    const editorText = document.getElementById('editor-text');
+    const editorGutter = document.getElementById('editor-gutter');
+    const editorFilename = document.getElementById('editor-filename');
+    const editorDirty = document.getElementById('editor-dirty');
+    const editorSave = document.getElementById('editor-save');
+    const editorClose = document.getElementById('editor-close');
+    const editorPos = document.getElementById('editor-pos');
+    const editorMeta = document.getElementById('editor-meta');
+    const editorMsg = document.getElementById('editor-msg');
+    const TAB = '    ';
+
+    let editor = null;       // { dir, name, mtime, eol, saved, saving }
+    let gutterLines = 0;
+    let editorMsgTimer = null;
+
+    // Lê a resposta JSON da API e lança erro (com status) quando algo falha
+    async function apiJson(res) {
+        let data = {};
+        try { data = await res.json(); } catch (e) { /* resposta não-JSON */ }
+        if (!res.ok || data.success === false) {
+            const err = new Error(data.message || `O servidor respondeu com erro ${res.status}.`);
+            err.status = res.status;
+            throw err;
+        }
+        return data;
+    }
+
+    const isEditorOpen = () => editorModal.classList.contains('is-open');
+    const isEditorDirty = () => !!editor && editorText.value !== editor.saved;
+
+    function setEditorMsg(text, kind = '', autoClearMs = 0) {
+        clearTimeout(editorMsgTimer);
+        editorMsg.textContent = text;
+        editorMsg.className = 'editor-msg' + (kind ? ` is-${kind}` : '');
+        if (autoClearMs) editorMsgTimer = setTimeout(() => { editorMsg.textContent = ''; editorMsg.className = 'editor-msg'; }, autoClearMs);
+    }
+
+    function updateEditorDirty() {
+        const dirty = isEditorDirty();
+        editorDirty.hidden = !dirty;
+        editorSave.classList.toggle('is-dirty', dirty);
+    }
+
+    function updateEditorGutter() {
+        const n = editorText.value.split('\n').length;
+        if (n === gutterLines) return;
+        gutterLines = n;
+        editorGutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n');
+        editorGutter.style.minWidth = `${String(n).length + 3}ch`;
+    }
+
+    function updateEditorPos() {
+        const before = editorText.value.slice(0, editorText.selectionStart);
+        const line = before.split('\n').length;
+        const col = before.length - (before.lastIndexOf('\n') + 1) + 1;
+        editorPos.textContent = `Ln ${line}, Col ${col}`;
+    }
+
+    async function openEditor(name, dir = currentPath) {
+        try {
+            const res = await fetch(`api.php?dir=${encodeURIComponent(dir)}&read_file=${encodeURIComponent(name)}`);
+            const data = await apiJson(res);
+
+            // A textarea normaliza quebras de linha para \n; lembramos o original para gravar igual
+            const eol = data.content.includes('\r\n') ? '\r\n' : '\n';
+            const text = data.content.replace(/\r\n?/g, '\n');
+
+            editor = { dir, name, mtime: data.modified, eol, saved: text, saving: false };
+            editorText.value = text;
+            editorFilename.textContent = `${dir ? '/' + dir + '/' : '/'}${name}`;
+            editorMeta.textContent = `UTF-8, ${eol === '\r\n' ? 'CRLF' : 'LF'}`;
+            setEditorMsg('');
+
+            gutterLines = 0;
+            updateEditorGutter();
+            updateEditorDirty();
+            editorModal.classList.add('is-open');
+            editorText.scrollTop = 0;
+            editorText.scrollLeft = 0;
+            editorGutter.scrollTop = 0;
+            editorText.setSelectionRange(0, 0);
+            updateEditorPos();
+            editorText.focus();
+        } catch (err) {
+            alert(`Não foi possível abrir "${name}": ${err.message}`);
+        }
+    }
+
+    function closeEditor() {
+        if (!editor || editor.saving) return;
+        if (isEditorDirty() && !confirm('Há alterações não salvas. Fechar mesmo assim?')) return;
+        editorModal.classList.remove('is-open');
+        editorText.value = '';
+        editor = null;
+    }
+
+    async function saveEditor(force = false) {
+        if (!editor || editor.saving) return;
+
+        const text = editorText.value;
+        const formData = new FormData();
+        formData.append('save_file', editor.name);
+        formData.append('content', editor.eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text);
+        formData.append('base_mtime', editor.mtime);
+        if (force) formData.append('force', '1');
+
+        editor.saving = true;
+        editorSave.disabled = true;
+        setEditorMsg('Salvando...');
+
+        let overwrite = false;
+        try {
+            const res = await fetch(`api.php?dir=${encodeURIComponent(editor.dir)}`, { method: 'POST', body: formData });
+            const data = await apiJson(res);
+            editor.mtime = data.modified;
+            editor.saved = text;
+            updateEditorDirty();
+            setEditorMsg('Salvo', 'ok', 2500);
+            if (editor.dir === currentPath) loadDirectory(); // atualiza o tamanho na grade
+        } catch (err) {
+            if (err.status === 409) {
+                overwrite = confirm(`${err.message}\n\nSobrescrever com a sua versão?`);
+                setEditorMsg(overwrite ? '' : 'Não salvo: o arquivo mudou no servidor', overwrite ? '' : 'error');
+            } else {
+                setEditorMsg(`Falha ao salvar: ${err.message}`, 'error');
+            }
+        } finally {
+            editor.saving = false;
+            editorSave.disabled = false;
+        }
+        if (overwrite) saveEditor(true);
+    }
+
+    // Insere texto na seleção mantendo o histórico de desfazer (Ctrl+Z) quando o navegador permite
+    function insertEditorText(text) {
+        editorText.focus();
+        if (!document.execCommand('insertText', false, text)) {
+            editorText.setRangeText(text, editorText.selectionStart, editorText.selectionEnd, 'end');
+            editorText.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
+
+    // Tab / Shift+Tab: indenta ou remove indentação da(s) linha(s) selecionada(s)
+    function indentEditorSelection(outdent) {
+        const v = editorText.value;
+        const s = editorText.selectionStart;
+        const e = editorText.selectionEnd;
+
+        if (s === e && !outdent) { insertEditorText(TAB); return; }
+
+        const start = s > 0 ? v.lastIndexOf('\n', s - 1) + 1 : 0;
+        const end = (e > s && v[e - 1] === '\n') ? e - 1 : e;
+        const block = v.slice(start, end);
+        const joined = block.split('\n')
+            .map(l => outdent ? l.replace(/^(?: {1,4}|\t)/, '') : TAB + l)
+            .join('\n');
+        if (joined === block) return;
+
+        editorText.setSelectionRange(start, end);
+        insertEditorText(joined);
+        if (s === e) {
+            const p = Math.max(start, s + (joined.length - block.length));
+            editorText.setSelectionRange(p, p);
+        } else {
+            editorText.setSelectionRange(start, start + joined.length);
+        }
+    }
+
+    editorText.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key === 'Tab') {
+            e.preventDefault();
+            indentEditorSelection(e.shiftKey);
+        } else if (e.key === 'Enter' && !e.shiftKey) {
+            // Auto-indent: a nova linha herda a indentação da linha atual
+            const v = editorText.value;
+            const s = editorText.selectionStart;
+            const lineStart = s > 0 ? v.lastIndexOf('\n', s - 1) + 1 : 0;
+            const indent = v.slice(lineStart, s).match(/^[ \t]*/)[0];
+            if (indent) {
+                e.preventDefault();
+                insertEditorText('\n' + indent);
+            }
+        }
+    });
+
+    editorText.addEventListener('input', () => {
+        updateEditorGutter();
+        updateEditorDirty();
+        updateEditorPos();
+    });
+    editorText.addEventListener('scroll', () => { editorGutter.scrollTop = editorText.scrollTop; });
+    document.addEventListener('selectionchange', () => {
+        if (isEditorOpen() && document.activeElement === editorText) updateEditorPos();
+    });
+
+    // Ctrl+S (Cmd+S no Mac) salva; Esc fecha
+    document.addEventListener('keydown', (e) => {
+        if (!isEditorOpen()) return;
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            saveEditor();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeEditor();
+        }
+    }, true);
+
+    window.addEventListener('beforeunload', (e) => {
+        if (isEditorOpen() && isEditorDirty()) { e.preventDefault(); e.returnValue = ''; }
+    });
+
+    editorSave.onclick = () => saveEditor();
+    editorClose.onclick = closeEditor;
+
     // Controle do Lightbox
     function openMediaModal(htmlContent, title) {
         modalBody.innerHTML = htmlContent;
@@ -593,6 +814,26 @@ document.addEventListener('DOMContentLoaded', () => {
         const formData = new FormData();
         formData.append('new_folder', folderName);
         fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData }).then(() => loadDirectory());
+    };
+
+    // Criar Novo Arquivo (e já abrir no editor, se for texto/código)
+    btnNewFile.onclick = async () => {
+        const raw = prompt('Nome do novo arquivo (ex.: notas.txt, index.php):');
+        if (raw === null) return;
+        const name = raw.trim();
+        if (!name) return;
+        if (/[\/\\]/.test(name)) { alert('O nome do arquivo não pode conter "/" ou "\\".'); return; }
+
+        const formData = new FormData();
+        formData.append('new_file', name);
+        try {
+            const res = await fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData });
+            const data = await apiJson(res);
+            loadDirectory();
+            if (data.editable) openEditor(data.name);
+        } catch (err) {
+            alert(`Falha ao criar o arquivo: ${err.message}`);
+        }
     };
 
     // Envio de Arquivos

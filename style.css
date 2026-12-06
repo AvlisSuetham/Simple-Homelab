@@ -637,3 +637,95 @@ body {
 @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }
 }
+
+
+/* ---------- Editor de texto/código ---------- */
+.editor-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    background: var(--surface-2);
+}
+.editor-modal.is-open { display: block; }
+.editor-window { display: flex; flex-direction: column; height: 100%; }
+
+.editor-bar,
+.editor-foot {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--surface-2);
+}
+.editor-bar { padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.editor-foot {
+    padding: 6px 16px;
+    border-top: 1px solid var(--line);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-soft);
+    justify-content: space-between;
+}
+
+.editor-title {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+}
+#editor-filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-dirty { color: var(--amber-deep); font-size: 12px; line-height: 1; }
+.editor-dirty[hidden] { display: none; }
+
+.editor-save { color: var(--ink-soft); }
+.editor-save.is-dirty { background: var(--action); color: #fff; }
+.editor-save.is-dirty:hover { background: #1c30d6; }
+.editor-save:disabled { opacity: .6; cursor: progress; }
+
+.editor-msg { font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+.editor-msg.is-ok { color: #2b8a3e; }
+.editor-msg.is-error { color: var(--danger); white-space: normal; max-width: 50vw; }
+
+.editor-body { flex: 1; min-height: 0; display: flex; }
+
+.editor-gutter,
+#editor-text {
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    line-height: 21px;
+    tab-size: 4;
+}
+.editor-gutter {
+    flex: none;
+    overflow: hidden;
+    padding: 14px 10px 44px 14px;
+    text-align: right;
+    white-space: pre;
+    color: #9aa3b2;
+    background: var(--sunken);
+    border-right: 1px solid var(--line);
+    user-select: none;
+}
+#editor-text {
+    flex: 1;
+    min-width: 0;
+    padding: 14px 18px;
+    border: 0;
+    outline: 0;
+    resize: none;
+    overflow: auto;
+    white-space: pre;
+    background: var(--surface-2);
+    color: var(--ink);
+    caret-color: var(--action);
+}
+
+@media (max-width: 720px) {
+    .editor-bar { padding: 8px 10px; gap: 8px; }
+    .editor-save .btn-label { display: none; }
+    #editor-text, .editor-gutter { font-size: 13px; }
+}

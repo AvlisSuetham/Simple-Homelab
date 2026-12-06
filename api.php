@@ -4,6 +4,9 @@ $storageDir = __DIR__ . '/storage/';
 // Tamanho máximo (bytes) de uma capa embutida que aceitamos ler
 const COVER_MAX_BYTES = 20971520; // 20 MB
 
+// Tamanho máximo (bytes) de um arquivo de texto aberto/salvo no editor
+const EDITOR_MAX_BYTES = 2097152; // 2 MB
+
 if (!file_exists($storageDir)) {
     mkdir($storageDir, 0777, true);
 }
@@ -13,7 +16,7 @@ $currentSubDir = isset($_GET['dir']) ? trim($_GET['dir'], '/') : '';
 $targetDir = cleanPath($storageDir . $currentSubDir);
 
 // Segurança básica para evitar Directory Traversal (../)
-if (strpos($targetDir, $storageDir) !== 0) {
+if (strpos($targetDir, $storageDir) !== 0 || hasDotDotSegment($currentSubDir)) {
     header('Content-Type: application/json');
     http_response_code(403);
     echo json_encode(["success" => false, "message" => "Acesso negado."]);
@@ -158,6 +161,129 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['new_folder'])) {
     exit;
 }
 
+// --- Operação: Criar Novo Arquivo (vazio) ---
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['new_file'])) {
+    $fileName = basename(trim((string)$_POST['new_file']));
+
+    if ($fileName === '' || $fileName === '.' || $fileName === '..' || preg_match('/[\x00-\x1F\x7F]/', $fileName)) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Nome de arquivo inválido."]);
+        exit;
+    }
+    if (!is_dir($targetDir) || !is_writable($targetDir)) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => "Sem permissão de escrita na pasta atual."]);
+        exit;
+    }
+
+    $filePath = $targetDir . '/' . $fileName;
+    if (file_exists($filePath) || is_link($filePath)) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Já existe um item com esse nome nesta pasta."]);
+        exit;
+    }
+
+    if (file_put_contents($filePath, '') !== false) {
+        echo json_encode(["success" => true, "name" => $fileName, "editable" => isEditableFile($fileName)]);
+    } else {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => "Erro ao criar o arquivo."]);
+    }
+    exit;
+}
+
+// --- Operação: Ler arquivo de texto para o editor ---
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['read_file'])) {
+    $fileName = basename((string)$_GET['read_file']);
+    $filePath = $targetDir . '/' . $fileName;
+
+    if (!is_file($filePath) || is_link($filePath)) {
+        http_response_code(404);
+        echo json_encode(["success" => false, "message" => "Arquivo não encontrado."]);
+        exit;
+    }
+    if (!isEditableFile($fileName)) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Este tipo de arquivo não pode ser aberto no editor."]);
+        exit;
+    }
+    $size = filesize($filePath);
+    if ($size > EDITOR_MAX_BYTES) {
+        http_response_code(413);
+        echo json_encode(["success" => false, "message" => "Arquivo grande demais para o editor (" . formatSize($size) . "). Limite: " . formatSize(EDITOR_MAX_BYTES) . "."]);
+        exit;
+    }
+
+    $content = file_get_contents($filePath);
+    if ($content === false) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => "Não foi possível ler o arquivo (permissão negada?)."]);
+        exit;
+    }
+    // Só abre texto UTF-8: evita corromper arquivos binários ou em outra codificação ao salvar
+    if (strpos($content, "\0") !== false || preg_match('//u', $content) !== 1) {
+        http_response_code(415);
+        echo json_encode(["success" => false, "message" => "O arquivo não parece ser texto UTF-8 e não foi aberto para não corrompê-lo."]);
+        exit;
+    }
+
+    echo json_encode(["success" => true, "content" => $content, "modified" => filemtime($filePath), "size" => $size]);
+    exit;
+}
+
+// --- Operação: Salvar arquivo de texto do editor ---
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_file'], $_POST['content'])) {
+    $fileName = basename((string)$_POST['save_file']);
+    $filePath = $targetDir . '/' . $fileName;
+    $content = (string)$_POST['content'];
+
+    if (!is_file($filePath) || is_link($filePath) || !isEditableFile($fileName)) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Arquivo inexistente ou de um tipo que o editor não salva."]);
+        exit;
+    }
+    if (strlen($content) > EDITOR_MAX_BYTES) {
+        http_response_code(413);
+        echo json_encode(["success" => false, "message" => "Conteúdo maior que o limite do editor (" . formatSize(EDITOR_MAX_BYTES) . ")."]);
+        exit;
+    }
+    if (preg_match('//u', $content) !== 1) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "O conteúdo não é UTF-8 válido."]);
+        exit;
+    }
+    if (!is_writable($filePath)) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => "Sem permissão de escrita neste arquivo."]);
+        exit;
+    }
+
+    // Alguém (ou outra aba) mexeu no arquivo depois que ele foi aberto?
+    clearstatcache(true, $filePath);
+    $currentMtime = filemtime($filePath);
+    if (isset($_POST['base_mtime']) && !isset($_POST['force']) && (int)$_POST['base_mtime'] !== $currentMtime) {
+        http_response_code(409);
+        echo json_encode(["success" => false, "message" => "O arquivo foi alterado no servidor depois que você o abriu."]);
+        exit;
+    }
+
+    $growth = strlen($content) - filesize($filePath);
+    if ($growth > 0 && $growth > remainingStorage($storageDir)) {
+        http_response_code(507);
+        echo json_encode(["success" => false, "message" => "Sem espaço livre suficiente no armazenamento."]);
+        exit;
+    }
+
+    if (file_put_contents($filePath, $content, LOCK_EX) === false) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => "Falha ao gravar o arquivo."]);
+        exit;
+    }
+    clearstatcache(true, $filePath);
+    echo json_encode(["success" => true, "modified" => filemtime($filePath), "size" => filesize($filePath)]);
+    exit;
+}
+
 // --- Operação: Renomear Item ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['old_name'], $_POST['new_name'])) {
     $oldName = basename($_POST['old_name']);
@@ -189,7 +315,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['move_item'], $_POST['
     $destDirPath = cleanPath($storageDir . $destSubDir);
 
     // Segurança contra Directory Traversal e validação de destino
-    if (strpos($destDirPath, $storageDir) !== 0 || !is_dir($destDirPath) || !file_exists($srcPath)) {
+    if (strpos($destDirPath, $storageDir) !== 0 || hasDotDotSegment($destSubDir) || !is_dir($destDirPath) || !file_exists($srcPath)) {
         http_response_code(400);
         echo json_encode(["success" => false, "message" => "Pasta de destino não existe ou item inválido."]);
         exit;
@@ -357,7 +483,8 @@ if (file_exists($targetDir) && $handle = opendir($targetDir)) {
             "name" => $entry,
             "type" => $isDir ? "directory" : "file",
             "size" => $isDir ? "--" : formatSize(filesize($fullPath)),
-            "category" => $isDir ? "Pasta" : getCategory($entry)
+            "category" => $isDir ? "Pasta" : getCategory($entry),
+            "editable" => !$isDir && isEditableFile($entry)
         ];
         $items[] = $itemData;
     }
@@ -1190,6 +1317,27 @@ function formatSize($b) {
     if ($b >= 1048576) return number_format($b / 1048576, 2) . ' MB';
     if ($b >= 1024) return number_format($b / 1024, 2) . ' KB';
     return $b . ' bytes';
+}
+
+// Caminho com ".." em algum segmento? (a checagem por strpos sozinha não pega "storage/../")
+function hasDotDotSegment($p) {
+    return preg_match('#(^|[\\\\/])\.\.([\\\\/]|$)#', (string)$p) === 1;
+}
+
+// Arquivos de texto/código que o editor embutido pode abrir e salvar
+function isEditableFile($name) {
+    static $exts = [
+        'txt', 'md', 'markdown', 'rst', 'log', 'csv', 'tsv', 'json', 'jsonc', 'xml', 'yml', 'yaml', 'toml', 'ini', 'conf', 'cfg', 'env', 'properties',
+        'html', 'htm', 'xhtml', 'css', 'scss', 'sass', 'less', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte',
+        'php', 'phtml', 'py', 'rb', 'pl', 'lua', 'go', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'cs', 'gml', 'gd',
+        'sh', 'bash', 'zsh', 'bat', 'cmd', 'ps1', 'sql', 'tex', 'srt', 'vtt',
+        'htaccess', 'gitignore', 'gitattributes', 'editorconfig', 'dockerignore',
+    ];
+    static $names = ['dockerfile', 'makefile', 'readme', 'license', 'changelog', 'procfile', 'gemfile', 'rakefile', 'vagrantfile'];
+
+    $lower = strtolower(basename((string)$name));
+    if (in_array(pathinfo($lower, PATHINFO_EXTENSION), $exts, true)) return true;
+    return in_array($lower, $names, true);
 }
 
 function getCategory($n) {

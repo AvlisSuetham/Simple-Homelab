@@ -51,6 +51,9 @@
                 <button id="btn-new-folder" class="tool-btn" title="Nova Pasta" aria-label="Nova Pasta">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v4M10 13h4"/></svg>
                 </button>
+                <button id="btn-new-file" class="tool-btn" title="Criar arquivo" aria-label="Criar arquivo">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 12v5M9.5 14.5h5"/></svg>
+                </button>
                 <button id="btn-compress" class="tool-btn" title="Compactar..." aria-label="Compactar">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>
                 </button>
@@ -165,6 +168,34 @@
                 <button id="compress-cancel" class="tool-btn" type="button">Cancelar</button>
                 <button id="compress-confirm" class="tool-btn" type="button">Compactar</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Editor de texto/código (tela cheia) -->
+    <div id="editor-modal" class="editor-modal">
+        <div class="editor-window" role="dialog" aria-modal="true" aria-labelledby="editor-filename">
+            <header class="editor-bar">
+                <button id="editor-save" class="tool-btn editor-save" type="button" title="Salvar (Ctrl+S)" aria-label="Salvar">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>
+                    <span class="btn-label">Salvar</span>
+                </button>
+                <div class="editor-title">
+                    <span id="editor-filename"></span>
+                    <span id="editor-dirty" class="editor-dirty" title="Alterações não salvas" hidden>●</span>
+                </div>
+                <span id="editor-msg" class="editor-msg" role="status" aria-live="polite"></span>
+                <button id="editor-close" class="tool-btn" type="button" title="Fechar (Esc)" aria-label="Fechar editor">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+            </header>
+            <div class="editor-body">
+                <div id="editor-gutter" class="editor-gutter" aria-hidden="true">1</div>
+                <textarea id="editor-text" spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Conteúdo do arquivo"></textarea>
+            </div>
+            <footer class="editor-foot">
+                <span id="editor-pos">Ln 1, Col 1</span>
+                <span id="editor-meta"></span>
+            </footer>
         </div>
     </div>
 
