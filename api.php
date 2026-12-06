@@ -218,6 +218,69 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['move_item'], $_POST['
     exit;
 }
 
+// --- Operação: Formatos de compactação disponíveis neste servidor ---
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['capabilities'])) {
+    echo json_encode(["success" => true, "formats" => availableCompressFormats()]);
+    exit;
+}
+
+// --- Operação: Extrair arquivo compactado (na própria pasta onde ele está) ---
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['extract_item'])) {
+    $archiveName = basename($_POST['extract_item']);
+    $archivePath = $targetDir . '/' . $archiveName;
+
+    if (!is_file($archivePath) || archiveKind($archiveName) === null) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Arquivo inexistente ou formato não suportado."]);
+        exit;
+    }
+    if (!is_dir($targetDir) || !is_writable($targetDir)) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => "Sem permissão de escrita na pasta atual."]);
+        exit;
+    }
+
+    try {
+        $count = extractArchive($archivePath, $archiveName, $targetDir, remainingStorage($storageDir));
+        echo json_encode(["success" => true, "count" => $count]);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => $e->getMessage()]);
+    }
+    exit;
+}
+
+// --- Operação: Compactar itens (arquivos e/ou pastas) da pasta atual ---
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['compress_items'], $_POST['format'])) {
+    $names = json_decode($_POST['compress_items'], true);
+    $valid = is_array($names) && count($names) > 0 && count($names) <= 5000;
+    if ($valid) {
+        $names = array_values(array_unique(array_map('strval', $names)));
+        foreach ($names as $n) {
+            if ($n === '' || $n !== basename($n) || $n === '.' || $n === '..' || !file_exists($targetDir . '/' . $n)) { $valid = false; break; }
+        }
+    }
+    if (!$valid) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "message" => "Seleção de itens inválida."]);
+        exit;
+    }
+    if (!is_dir($targetDir) || !is_writable($targetDir)) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => "Sem permissão de escrita na pasta atual."]);
+        exit;
+    }
+
+    try {
+        $final = compressItems($targetDir, $names, $_POST['archive_name'] ?? '', $_POST['format'], $_POST['level'] ?? 'normal');
+        echo json_encode(["success" => true, "name" => $final]);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "message" => $e->getMessage()]);
+    }
+    exit;
+}
+
 // --- Operação: Upload de Arquivo ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file'])) {
     $file = $_FILES['file'];
@@ -308,14 +371,7 @@ usort($items, function($a, $b) {
 });
 
 // --- CÁLCULO DE ARMAZENAMENTO COMPLETO ---
-$maxStorageBytes = 64 * 1073741824;
-$configFile = __DIR__ . '/server_setup.json';
-if (file_exists($configFile)) {
-    $configData = json_decode(file_get_contents($configFile), true);
-    if (isset($configData['max_server_storage'])) {
-        $maxStorageBytes = parseStorageNotation($configData['max_server_storage']);
-    }
-}
+$maxStorageBytes = getMaxStorageBytes();
 
 $usedStorageBytes = getFolderSizeRecursive($storageDir);
 $freeStorageBytes = max(0, $maxStorageBytes - $usedStorageBytes);
@@ -660,6 +716,472 @@ function coverFromOgg($fh) {
     return $best;
 }
 
+// --- COMPACTAÇÃO / EXTRAÇÃO ---
+
+function getMaxStorageBytes() {
+    $max = 64 * 1073741824;
+    $configFile = __DIR__ . '/server_setup.json';
+    if (file_exists($configFile)) {
+        $configData = json_decode(file_get_contents($configFile), true);
+        if (isset($configData['max_server_storage'])) {
+            $max = parseStorageNotation($configData['max_server_storage']);
+        }
+    }
+    return $max;
+}
+
+function remainingStorage($storageDir) {
+    $left = max(0, getMaxStorageBytes() - getFolderSizeRecursive($storageDir));
+    $disk = @disk_free_space($storageDir);
+    return $disk === false ? (int)$left : (int)min($left, $disk);
+}
+
+// Pasta de trabalho (fora de storage/, no mesmo disco) para extrações e compactações em andamento
+function workDir() {
+    $d = __DIR__ . '/.work';
+    if (!is_dir($d)) @mkdir($d, 0777, true);
+    return $d;
+}
+
+function cleanStaleWork() {
+    $d = workDir();
+    foreach (scandir($d) as $e) {
+        if ($e === '.' || $e === '..') continue;
+        $p = $d . '/' . $e;
+        if (time() - (int)@filemtime($p) > 86400) rmTreeSafe($p);
+    }
+}
+
+function findBinary(array $names) {
+    static $cache = [];
+    $dirs = array_unique(array_merge(explode(PATH_SEPARATOR, (string)getenv('PATH')), ['/usr/local/bin', '/usr/bin', '/bin', '/opt/homebrew/bin']));
+    foreach ($names as $n) {
+        if (!array_key_exists($n, $cache)) {
+            $cache[$n] = null;
+            foreach ($dirs as $d) {
+                $p = rtrim($d, '/') . '/' . $n;
+                if ($d !== '' && is_file($p) && is_executable($p)) { $cache[$n] = $p; break; }
+            }
+        }
+        if ($cache[$n]) return $cache[$n];
+    }
+    return null;
+}
+
+function find7z() { return findBinary(['7zz', '7z', '7za', '7zr']); }
+
+// Executa um comando SEM shell. Saída vai para arquivos (evita deadlock de pipes).
+function runProcess(array $cmd, $cwd = null, $stdoutPath = null) {
+    $work = workDir();
+    $errPath = tempnam($work, 'err_');
+    $ownOut = ($stdoutPath === null);
+    $outPath = $ownOut ? tempnam($work, 'out_') : $stdoutPath;
+
+    $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $outPath, 'w'], 2 => ['file', $errPath, 'w']], $pipes, $cwd);
+    $code = is_resource($proc) ? proc_close($proc) : -1;
+
+    $err = tailOf($errPath);
+    $out = $ownOut ? tailOf($outPath) : '';
+    @unlink($errPath);
+    if ($ownOut) @unlink($outPath);
+    return ['code' => $code, 'err' => $err, 'out' => $out];
+}
+
+function tailOf($path) {
+    $s = @filesize($path);
+    return $s ? trim((string)file_get_contents($path, false, null, max(0, $s - 800))) : '';
+}
+
+function procMessage($r) {
+    $m = $r['err'] !== '' ? $r['err'] : $r['out'];
+    return $m !== '' ? ' Detalhes: ' . $m : '';
+}
+
+function rmTreeSafe($p) {
+    if (is_link($p) || is_file($p)) return @unlink($p);
+    if (!is_dir($p)) return true;
+    @chmod($p, 0755);
+    foreach (scandir($p) as $e) {
+        if ($e === '.' || $e === '..') continue;
+        rmTreeSafe($p . '/' . $e);
+    }
+    return @rmdir($p);
+}
+
+function copyTree($src, $dst) {
+    if (is_link($src)) return;
+    if (is_dir($src)) {
+        if (!is_dir($dst) && !mkdir($dst, 0777, true)) throw new RuntimeException('Falha ao criar a pasta de destino.');
+        foreach (scandir($src) as $e) {
+            if ($e === '.' || $e === '..') continue;
+            copyTree($src . '/' . $e, $dst . '/' . $e);
+        }
+    } elseif (!copy($src, $dst)) {
+        throw new RuntimeException('Falha ao copiar "' . basename($src) . '" para o destino.');
+    }
+}
+
+function moveInto($src, $dst) {
+    if (@rename($src, $dst)) return;
+    copyTree($src, $dst); // discos diferentes: copia e apaga
+    rmTreeSafe($src);
+}
+
+// Nunca sobrescreve: se já existir, vira "nome (1).ext", "nome (2).ext"...
+function uniqueName($dir, $base, $ext = '') {
+    $make = function ($b) use ($ext) { return $ext !== '' ? $b . '.' . $ext : $b; };
+    $name = $make($base);
+    for ($i = 1; file_exists($dir . '/' . $name) || is_link($dir . '/' . $name); $i++) {
+        $name = $make($base . ' (' . $i . ')');
+    }
+    return $name;
+}
+
+// Tipo do arquivo compactado a partir do nome (ordem importa: .tar.gz antes de .gz)
+function archiveKind($name) {
+    $n = strtolower($name);
+    $map = [
+        '.tar.gz' => 'tar', '.tgz' => 'tar', '.tar.bz2' => 'tar', '.tbz2' => 'tar', '.tar.xz' => 'tar', '.txz' => 'tar', '.tar' => 'tar',
+        '.zip' => 'zip', '.7z' => '7z', '.rar' => 'rar', '.gz' => 'gz', '.bz2' => 'bz2', '.xz' => 'xz',
+    ];
+    foreach ($map as $suffix => $kind) {
+        if (strlen($n) > strlen($suffix) && substr($n, -strlen($suffix)) === $suffix) return $kind;
+    }
+    return null;
+}
+
+// Valida um caminho vindo de dentro de um arquivo compactado (bloqueia "..")
+function safeRelPath($name) {
+    $out = [];
+    foreach (explode('/', str_replace('\\', '/', $name)) as $seg) {
+        if ($seg === '' || $seg === '.') continue;
+        if ($seg === '..' || strpos($seg, "\0") !== false) {
+            throw new RuntimeException('O arquivo contém caminhos inseguros ("..") e foi bloqueado.');
+        }
+        $out[] = $seg;
+    }
+    return $out ? implode('/', $out) : null;
+}
+
+// O link simbólico aponta para fora da raiz do arquivo?
+function linkEscapes($linkName, $target) {
+    if ($target === '') return false;
+    if ($target[0] === '/') return true;
+    $parts = array_values(array_filter(explode('/', dirname($linkName)), function ($s) { return $s !== '' && $s !== '.'; }));
+    foreach (explode('/', $target) as $seg) {
+        if ($seg === '' || $seg === '.') continue;
+        if ($seg === '..') {
+            if (!$parts) return true;
+            array_pop($parts);
+        } else {
+            $parts[] = $seg;
+        }
+    }
+    return false;
+}
+
+// Pós-extração: remove links simbólicos, normaliza permissões e devolve o tamanho total
+function sanitizeExtracted($root) {
+    @chmod($root, 0755);
+    $size = 0;
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+    foreach ($it as $p => $info) {
+        if ($info->isLink()) { @unlink($p); continue; }
+        if ($info->isDir()) { @chmod($p, 0755); continue; }
+        @chmod($p, 0644);
+        $size += $info->getSize();
+    }
+    return $size;
+}
+
+// ---------- Extração ----------
+function extractArchive($archivePath, $archiveName, $destDir, $maxFree) {
+    set_time_limit(0);
+    ignore_user_abort(true);
+
+    $kind = archiveKind($archiveName);
+    if (!$kind) throw new RuntimeException('Formato de arquivo compactado não suportado.');
+
+    cleanStaleWork();
+    $tmp = workDir() . '/extract_' . bin2hex(random_bytes(6));
+    if (!mkdir($tmp, 0777, true)) throw new RuntimeException('Não foi possível criar a pasta temporária (.work).');
+
+    try {
+        switch ($kind) {
+            case 'zip':
+                if (class_exists('ZipArchive')) extractZipNative($archivePath, $tmp, $maxFree);
+                else extractWith7z($archivePath, $tmp);
+                break;
+            case 'tar':
+                extractTar($archivePath, $tmp);
+                break;
+            case 'rar':
+                $unrar = findBinary(['unrar']);
+                if ($unrar) {
+                    $r = runProcess([$unrar, 'x', '-y', '-idq', '-o+', '-p-', $archivePath, $tmp . '/']);
+                    if ($r['code'] !== 0) throw new RuntimeException('Falha ao extrair o RAR (corrompido ou protegido por senha).' . procMessage($r));
+                } else {
+                    extractWith7z($archivePath, $tmp);
+                }
+                break;
+            case '7z':
+                extractWith7z($archivePath, $tmp);
+                break;
+            default: // .gz / .bz2 / .xz de um único arquivo
+                extractSingleFile($archivePath, $archiveName, $kind, $tmp);
+        }
+
+        $size = sanitizeExtracted($tmp);
+        if ($size > $maxFree) {
+            throw new RuntimeException('O conteúdo extraído (' . formatSize($size) . ') não cabe no espaço livre do armazenamento.');
+        }
+
+        $entries = array_values(array_diff(scandir($tmp), ['.', '..']));
+        if (!$entries) throw new RuntimeException('O arquivo compactado está vazio.');
+
+        foreach ($entries as $e) {
+            $isDir = is_dir($tmp . '/' . $e);
+            $ext = $isDir ? '' : pathinfo($e, PATHINFO_EXTENSION);
+            $base = ($ext !== '') ? substr($e, 0, -(strlen($ext) + 1)) : $e;
+            if ($base === '') { $base = $e; $ext = ''; }
+            moveInto($tmp . '/' . $e, $destDir . '/' . uniqueName($destDir, $base, $ext));
+        }
+        return count($entries);
+    } finally {
+        rmTreeSafe($tmp);
+    }
+}
+
+function extractZipNative($path, $dest, $maxFree) {
+    $zip = new ZipArchive();
+    if ($zip->open($path) !== true) {
+        throw new RuntimeException('Não foi possível abrir o ZIP (arquivo corrompido ou não é um ZIP).');
+    }
+
+    $n = $zip->numFiles;
+    $total = 0;
+    for ($i = 0; $i < $n; $i++) {
+        $st = $zip->statIndex($i);
+        $total += (int)($st['size'] ?? 0);
+    }
+    if ($total > $maxFree) {
+        $zip->close();
+        throw new RuntimeException('O conteúdo descompactado (' . formatSize($total) . ') não cabe no espaço livre do armazenamento.');
+    }
+
+    for ($i = 0; $i < $n; $i++) {
+        $name = $zip->getNameIndex($i);
+        try {
+            $rel = safeRelPath($name);
+        } catch (RuntimeException $e) {
+            $zip->close();
+            throw $e;
+        }
+        if ($rel === null) continue;
+
+        // Ignora links simbólicos
+        $opsys = 0; $attr = 0;
+        if ($zip->getExternalAttributesIndex($i, $opsys, $attr) && $opsys === ZipArchive::OPSYS_UNIX && ((($attr >> 16) & 0170000) === 0120000)) continue;
+
+        $target = $dest . '/' . $rel;
+        $last = substr($name, -1);
+        if ($last === '/' || $last === '\\') {
+            if (!is_dir($target)) @mkdir($target, 0777, true);
+            continue;
+        }
+
+        $parent = dirname($target);
+        if (!is_dir($parent)) @mkdir($parent, 0777, true);
+
+        $in = $zip->getStream($name);
+        $out = $in ? @fopen($target, 'wb') : false;
+        if (!$in || !$out) {
+            if ($in) fclose($in);
+            $zip->close();
+            throw new RuntimeException('Não foi possível extrair "' . $name . '" (protegido por senha ou corrompido).');
+        }
+        stream_copy_to_stream($in, $out);
+        fclose($in);
+        fclose($out);
+    }
+    $zip->close();
+}
+
+function extractTar($path, $dest) {
+    $tar = findBinary(['tar']);
+    if (!$tar) throw new RuntimeException('O utilitário "tar" não está instalado no servidor.');
+
+    // Lista o conteúdo antes e bloqueia ".." e links que apontam para fora do arquivo
+    $list = tempnam(workDir(), 'lst_');
+    $r = runProcess([$tar, '-tvf', $path], null, $list);
+    if ($r['code'] !== 0) {
+        @unlink($list);
+        throw new RuntimeException('Não foi possível ler o arquivo (corrompido ou formato não suportado).' . procMessage($r));
+    }
+    $fh = fopen($list, 'r');
+    try {
+        while (($line = fgets($fh)) !== false) {
+            $line = rtrim($line, "\r\n");
+            $plain = $line;
+            if ($line !== '' && $line[0] === 'l') {
+                if (!preg_match('/^l\S*\s+\S+\s+\d+\s+\S+\s+\S+\s+(.+?) -> (.+)$/', $line, $m)) {
+                    throw new RuntimeException('Não foi possível verificar um link simbólico do arquivo; extração bloqueada por segurança.');
+                }
+                if (linkEscapes($m[1], $m[2])) throw new RuntimeException('O arquivo contém um link simbólico que aponta para fora dele e foi bloqueado.');
+                $plain = $m[1];
+            } elseif ($line !== '' && $line[0] === 'h' && preg_match('/^(.*?) link to (.+)$/', $line, $m)) {
+                if (linkEscapes('x', $m[2])) throw new RuntimeException('O arquivo contém um hard link inseguro e foi bloqueado.');
+                $plain = $m[1];
+            }
+            if (preg_match('#(^|[\s/])\.\.(/|$)#', $plain)) {
+                throw new RuntimeException('O arquivo contém caminhos inseguros ("..") e foi bloqueado.');
+            }
+        }
+    } finally {
+        fclose($fh);
+        @unlink($list);
+    }
+
+    $r = runProcess([$tar, '-xf', $path, '-C', $dest, '--no-same-owner', '--no-same-permissions']);
+    if ($r['code'] !== 0) throw new RuntimeException('Falha ao extrair o arquivo.' . procMessage($r));
+}
+
+function extractWith7z($path, $dest) {
+    $bin = find7z();
+    if (!$bin) throw new RuntimeException('Para extrair este formato instale o 7-Zip no servidor (pacote p7zip-full ou 7zip).');
+
+    $list = tempnam(workDir(), 'lst_');
+    $r = runProcess([$bin, 'l', '-slt', '-ba', '--', $path], null, $list);
+    if ($r['code'] > 1) {
+        @unlink($list);
+        throw new RuntimeException('Não foi possível ler o arquivo (corrompido, protegido por senha ou formato não suportado).' . procMessage($r));
+    }
+    $fh = fopen($list, 'r');
+    try {
+        while (($line = fgets($fh)) !== false) {
+            if (strncmp($line, 'Path = ', 7) === 0) safeRelPath(rtrim(substr($line, 7), "\r\n"));
+        }
+    } finally {
+        fclose($fh);
+        @unlink($list);
+    }
+
+    $r = runProcess([$bin, 'x', '-y', '-bd', '-o' . $dest, '--', $path]);
+    if ($r['code'] > 1) throw new RuntimeException('Falha ao extrair o arquivo (corrompido ou protegido por senha).' . procMessage($r));
+}
+
+function extractSingleFile($path, $name, $kind, $dest) {
+    $outName = preg_replace('/\.(gz|bz2|xz)$/i', '', $name);
+    if ($outName === '' || $outName === $name) $outName = 'arquivo';
+
+    $bin = findBinary([['gz' => 'gzip', 'bz2' => 'bzip2', 'xz' => 'xz'][$kind]]);
+    if ($bin) {
+        $r = runProcess([$bin, '-dc', '--', $path], null, $dest . '/' . $outName);
+        if ($r['code'] !== 0) throw new RuntimeException('Falha ao descompactar (arquivo corrompido?).' . procMessage($r));
+    } else {
+        extractWith7z($path, $dest);
+    }
+}
+
+// ---------- Compactação ----------
+function availableCompressFormats() {
+    $f = [];
+    if (class_exists('ZipArchive')) $f[] = ['id' => 'zip', 'label' => 'ZIP (.zip)', 'ext' => 'zip'];
+    if (find7z()) $f[] = ['id' => '7z', 'label' => '7-Zip (.7z)', 'ext' => '7z'];
+    if (findBinary(['tar'])) {
+        if (findBinary(['gzip']))  $f[] = ['id' => 'tar.gz',  'label' => 'TAR + Gzip (.tar.gz)',  'ext' => 'tar.gz'];
+        if (findBinary(['bzip2'])) $f[] = ['id' => 'tar.bz2', 'label' => 'TAR + Bzip2 (.tar.bz2)', 'ext' => 'tar.bz2'];
+        if (findBinary(['xz']))    $f[] = ['id' => 'tar.xz',  'label' => 'TAR + XZ (.tar.xz)',    'ext' => 'tar.xz'];
+        $f[] = ['id' => 'tar', 'label' => 'TAR sem compressão (.tar)', 'ext' => 'tar'];
+    }
+    return $f;
+}
+
+function sanitizeArchiveBase($name, $ext) {
+    $name = basename(str_replace('\\', '/', (string)$name));
+    $name = preg_replace('/[\x00-\x1F\x7F\/\\\\:*?"<>|]+/', '_', $name);
+    $name = trim($name, " .");
+    $suffix = '.' . $ext;
+    if (strlen($name) > strlen($suffix) && strtolower(substr($name, -strlen($suffix))) === $suffix) {
+        $name = substr($name, 0, -strlen($suffix));
+    }
+    $name = function_exists('mb_strcut') ? mb_strcut($name, 0, 180, 'UTF-8') : substr($name, 0, 180);
+    return $name !== '' ? $name : 'arquivo';
+}
+
+function compressItems($dir, array $names, $archiveName, $formatId, $level) {
+    set_time_limit(0);
+    ignore_user_abort(true);
+
+    $formats = [];
+    foreach (availableCompressFormats() as $f) $formats[$f['id']] = $f;
+    if (!isset($formats[$formatId])) throw new RuntimeException('Formato indisponível neste servidor.');
+
+    $ext = $formats[$formatId]['ext'];
+    $lv = ['store' => 0, 'fast' => 1, 'normal' => 6, 'max' => 9][$level] ?? 6;
+    $base = sanitizeArchiveBase($archiveName, $ext);
+
+    cleanStaleWork();
+    $tmpOut = workDir() . '/pack_' . bin2hex(random_bytes(6)) . '.' . $ext;
+
+    try {
+        if ($formatId === 'zip') {
+            packZip($dir, $names, $tmpOut, $lv);
+        } elseif ($formatId === '7z') {
+            $mx = [0 => 0, 1 => 1, 6 => 5, 9 => 9][$lv];
+            $r = runProcess(array_merge([find7z(), 'a', '-t7z', '-mx=' . $mx, '-y', '-bd', '-spd', $tmpOut, '--'], $names), $dir);
+            if ($r['code'] > 1) throw new RuntimeException('Falha ao gerar o arquivo 7z.' . procMessage($r));
+        } else {
+            $n = max(1, $lv);
+            $progs = ['tar.gz' => "gzip -$n", 'tar.bz2' => "bzip2 -$n", 'tar.xz' => "xz -$n -T0"];
+            $cmd = [findBinary(['tar'])];
+            if (isset($progs[$formatId])) $cmd[] = '--use-compress-program=' . $progs[$formatId];
+            $cmd = array_merge($cmd, ['-cf', $tmpOut, '-C', $dir, '--'], $names);
+            $r = runProcess($cmd);
+            if ($r['code'] !== 0) throw new RuntimeException('Falha ao gerar o arquivo TAR.' . procMessage($r));
+        }
+
+        if (!is_file($tmpOut) || filesize($tmpOut) === 0) throw new RuntimeException('O arquivo compactado não foi gerado.');
+
+        $final = uniqueName($dir, $base, $ext);
+        moveInto($tmpOut, $dir . '/' . $final);
+        return $final;
+    } finally {
+        if (file_exists($tmpOut)) @unlink($tmpOut);
+    }
+}
+
+function packZip($dir, array $names, $out, $lv) {
+    $zip = new ZipArchive();
+    if ($zip->open($out, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        throw new RuntimeException('Não foi possível criar o ZIP.');
+    }
+    $method = ($lv === 0) ? ZipArchive::CM_STORE : ZipArchive::CM_DEFLATE;
+    $addFile = function ($abs, $rel) use ($zip, $method, $lv) {
+        if ($zip->addFile($abs, $rel)) {
+            $zip->setCompressionIndex($zip->numFiles - 1, $method, $lv);
+        }
+    };
+
+    foreach ($names as $name) {
+        $abs = $dir . '/' . $name;
+        if (is_link($abs)) continue;
+        if (is_dir($abs)) {
+            $zip->addEmptyDir($name);
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+            foreach ($it as $p => $info) {
+                if ($info->isLink()) continue;
+                $rel = $name . '/' . substr($p, strlen($abs) + 1);
+                if ($info->isDir()) $zip->addEmptyDir($rel);
+                else $addFile($p, $rel);
+            }
+        } else {
+            $addFile($abs, $name);
+        }
+    }
+    if (!$zip->close()) throw new RuntimeException('Falha ao finalizar o ZIP (espaço em disco ou permissões?).');
+}
+
 // --- FUNÇÕES AUXILIARES ---
 function cleanPath($path) { return str_replace(['//', '\\'], '/', $path); }
 
@@ -674,13 +1196,14 @@ function getCategory($n) {
     $ext = strtolower(pathinfo($n, PATHINFO_EXTENSION));
     if (in_array($ext, ['pdf', 'doc', 'docx', 'txt'])) return 'Documentos';
     if (in_array($ext, ['jpg', 'jpeg', 'png', 'svg', 'gif', 'webp'])) return 'Imagens';
-    if (in_array($ext, ['zip', 'rar', '7z'])) return 'Compactados';
+    if (in_array($ext, ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', 'xz', 'txz'])) return 'Compactados';
     if (in_array($ext, ['mp4', 'mkv', 'webm', 'mov'])) return 'Vídeos';
     if (in_array($ext, ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma'])) return 'Áudios';
     return 'Outros';
 }
 
 function deleteFolderRecursive($dir) {
+    if (is_link($dir)) return unlink($dir); // nunca segue links simbólicos
     if (!file_exists($dir)) return true;
     if (!is_dir($dir)) return unlink($dir);
     foreach (scandir($dir) as $item) {

@@ -8,6 +8,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnNewFolder = document.getElementById('btn-new-folder');
     const fileInput = document.getElementById('file-input');
     const uploadForm = document.getElementById('upload-form');
+    const btnCompress = document.getElementById('btn-compress');
+
+    // Elementos do Modal de Compactação
+    const compressModal = document.getElementById('compress-modal');
+    const compressClose = document.getElementById('compress-close');
+    const compressName = document.getElementById('compress-name');
+    const compressExt = document.getElementById('compress-ext');
+    const compressFormat = document.getElementById('compress-format');
+    const compressLevel = document.getElementById('compress-level');
+    const compressSelectAll = document.getElementById('compress-select-all');
+    const compressCount = document.getElementById('compress-count');
+    const compressItemsEl = document.getElementById('compress-items');
+    const compressError = document.getElementById('compress-error');
+    const compressDest = document.getElementById('compress-dest');
+    const compressCancel = document.getElementById('compress-cancel');
+    const compressConfirm = document.getElementById('compress-confirm');
 
     // Elementos do Modal Player
     const mediaModal = document.getElementById('media-modal');
@@ -26,6 +42,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const moveExplorerGrid = document.getElementById('move-explorer-grid');
 
     let moveModalPath = '';
+    let currentItems = [];        // itens da pasta atual (usado pelo modal de compactação)
+    let compressFormats = null;   // formatos disponíveis no servidor (cache)
+    let compressNameTouched = false;
+    let busy = false;             // extração/compactação em andamento
     let targetItemToMove = null;
 
     function loadDirectory() {
@@ -54,6 +74,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // ------------------------------------
 
                 const items = data.items || [];
+                currentItems = items;
                 itemCounter.textContent = `${items.length} item(ns) encontrado(s)`;
 
                 if (items.length === 0) {
@@ -101,8 +122,14 @@ document.addEventListener('DOMContentLoaded', () => {
                         previewHtml = `<div class="item-icon item-file">📄</div>`;
                     }
 
+                    const extractBtn = item.category === 'Compactados'
+                        ? `<button class="btn-action btn-extract" data-name="${item.name}" title="Extrair aqui">📂</button>`
+                        : '';
+
                     itemDiv.innerHTML = `
                         <div class="item-actions-top">
+                            ${extractBtn}
+                            <button class="btn-action btn-compress" data-name="${item.name}" title="Compactar...">📦</button>
                             <button class="btn-action btn-rename" data-name="${item.name}" title="Renomear">✎</button>
                             <button class="btn-action btn-move" data-name="${item.name}" title="Mover para...">⇄</button>
                             <button class="btn-quick-delete" data-name="${item.name}" title="Excluir">&times;</button>
@@ -156,6 +183,44 @@ document.addEventListener('DOMContentLoaded', () => {
                     a.download = name;
                     a.click();
                 }
+            };
+        });
+
+        // Extrair arquivo compactado na pasta atual
+        document.querySelectorAll('.btn-extract').forEach(btn => {
+            btn.onclick = function(e) {
+                e.stopPropagation();
+                if (busy) return;
+                const name = this.getAttribute('data-name');
+                const formData = new FormData();
+                formData.append('extract_item', name);
+
+                busy = true;
+                document.body.style.cursor = 'progress';
+                itemCounter.textContent = `Extraindo "${name}"...`;
+
+                fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData })
+                    .then(async (res) => {
+                        let data = {};
+                        try { data = await res.json(); } catch (err) { /* resposta não-JSON */ }
+                        if (!res.ok || data.success === false) {
+                            throw new Error(data.message || `O servidor respondeu com erro ${res.status}.`);
+                        }
+                    })
+                    .catch((err) => alert(`Falha ao extrair: ${err.message}`))
+                    .finally(() => {
+                        busy = false;
+                        document.body.style.cursor = '';
+                        loadDirectory();
+                    });
+            };
+        });
+
+        // Compactar a partir de um item (abre o modal já com ele selecionado)
+        document.querySelectorAll('.btn-compress').forEach(btn => {
+            btn.onclick = function(e) {
+                e.stopPropagation();
+                openCompressModal([this.getAttribute('data-name')]);
             };
         });
 
@@ -327,6 +392,163 @@ document.addEventListener('DOMContentLoaded', () => {
                     alert(data.message || 'Erro ao mover o item.');
                 }
             });
+    };
+
+    // ---------- Modal de compactação ----------
+    async function getCompressFormats() {
+        if (compressFormats) return compressFormats;
+        try {
+            const res = await fetch('api.php?capabilities=1');
+            const data = await res.json();
+            if (Array.isArray(data.formats)) compressFormats = data.formats;
+        } catch (e) { /* tenta de novo na próxima abertura */ }
+        return compressFormats || [];
+    }
+
+    function iconFor(item) {
+        if (item.type === 'directory') return '📁';
+        if (item.category === 'Áudios') return '🎵';
+        if (item.category === 'Vídeos') return '🎬';
+        if (item.category === 'Imagens') return '🖼️';
+        if (item.category === 'Compactados') return '🗜️';
+        return '📄';
+    }
+
+    function selectedCompressNames() {
+        return [...compressItemsEl.querySelectorAll('input:checked')].map(i => i.value);
+    }
+
+    function updateCompressSummary() {
+        const names = selectedCompressNames();
+        compressCount.textContent = `${names.length} selecionado(s)`;
+        compressSelectAll.checked = names.length > 0 && names.length === currentItems.length;
+        compressSelectAll.indeterminate = names.length > 0 && names.length < currentItems.length;
+
+        if (!compressNameTouched) {
+            if (names.length === 1) {
+                const item = currentItems.find(i => i.name === names[0]);
+                const dot = names[0].lastIndexOf('.');
+                compressName.value = (item && item.type !== 'directory' && dot > 0) ? names[0].slice(0, dot) : names[0];
+            } else {
+                compressName.value = currentPath ? currentPath.split('/').pop() : 'arquivos';
+            }
+        }
+    }
+
+    function updateCompressFormat() {
+        const opt = compressFormat.selectedOptions[0];
+        compressExt.textContent = opt ? '.' + opt.getAttribute('data-ext') : '';
+        compressLevel.disabled = compressFormat.value === 'tar';
+    }
+
+    async function openCompressModal(preselected = []) {
+        if (busy) return;
+        if (!currentItems.length) { alert('Esta pasta está vazia.'); return; }
+
+        const formats = await getCompressFormats();
+        if (!formats.length) {
+            alert('Nenhum formato de compactação está disponível no servidor (habilite a extensão zip do PHP ou instale tar/7z).');
+            return;
+        }
+
+        compressError.textContent = '';
+        compressNameTouched = false;
+        compressFormat.innerHTML = '';
+        formats.forEach(f => {
+            const opt = document.createElement('option');
+            opt.value = f.id;
+            opt.textContent = f.label;
+            opt.setAttribute('data-ext', f.ext);
+            compressFormat.appendChild(opt);
+        });
+        compressLevel.value = 'normal';
+        updateCompressFormat();
+
+        compressItemsEl.innerHTML = '';
+        currentItems.forEach(item => {
+            const row = document.createElement('label');
+            row.className = 'compress-item';
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.value = item.name;
+            cb.checked = preselected.includes(item.name);
+            cb.onchange = updateCompressSummary;
+
+            const icon = document.createElement('span');
+            icon.textContent = iconFor(item);
+            const name = document.createElement('span');
+            name.className = 'ci-name';
+            name.textContent = item.name;
+            name.title = item.name;
+            const size = document.createElement('span');
+            size.className = 'ci-size';
+            size.textContent = item.size;
+
+            row.append(cb, icon, name, size);
+            compressItemsEl.appendChild(row);
+        });
+
+        compressDest.textContent = `Destino: ${currentPath ? '/' + currentPath : '/'}`;
+        updateCompressSummary();
+        compressModal.style.display = 'flex';
+        compressName.focus();
+        compressName.select();
+    }
+
+    function closeCompressModal() {
+        if (busy) return;
+        compressModal.style.display = 'none';
+    }
+
+    function setCompressBusy(state) {
+        busy = state;
+        compressConfirm.disabled = state;
+        compressCancel.disabled = state;
+        compressConfirm.textContent = state ? 'Compactando...' : 'Compactar';
+        document.body.style.cursor = state ? 'progress' : '';
+    }
+
+    compressName.oninput = () => { compressNameTouched = true; };
+    compressFormat.onchange = updateCompressFormat;
+    compressSelectAll.onchange = () => {
+        compressItemsEl.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = compressSelectAll.checked; });
+        updateCompressSummary();
+    };
+    compressClose.onclick = closeCompressModal;
+    compressCancel.onclick = closeCompressModal;
+    compressModal.onclick = (e) => { if (e.target === compressModal) closeCompressModal(); };
+    btnCompress.onclick = () => openCompressModal();
+
+    compressConfirm.onclick = async () => {
+        if (busy) return;
+        const names = selectedCompressNames();
+        const archiveName = compressName.value.trim();
+        if (!names.length) { compressError.textContent = 'Selecione ao menos um item.'; return; }
+        if (!archiveName) { compressError.textContent = 'Informe um nome para o arquivo.'; return; }
+        compressError.textContent = '';
+
+        const formData = new FormData();
+        formData.append('compress_items', JSON.stringify(names));
+        formData.append('archive_name', archiveName);
+        formData.append('format', compressFormat.value);
+        formData.append('level', compressLevel.value);
+
+        setCompressBusy(true);
+        try {
+            const res = await fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData });
+            let data = {};
+            try { data = await res.json(); } catch (e) { /* resposta não-JSON */ }
+            if (!res.ok || data.success === false) {
+                throw new Error(data.message || `O servidor respondeu com erro ${res.status}.`);
+            }
+            setCompressBusy(false);
+            closeCompressModal();
+            loadDirectory();
+        } catch (err) {
+            setCompressBusy(false);
+            compressError.textContent = `Falha ao compactar: ${err.message}`;
+        }
     };
 
     // Controle do Lightbox
