@@ -64,6 +64,30 @@
         <div id="modal-title" class="modal-title"></div>
     </div>
 
+    <!-- Modal do Mini Explorador para Mover Arquivos -->
+    <div id="move-modal" class="modal">
+        <div class="modal-content move-modal-container" style="background: #1e1e1e; color: #fff; padding: 20px; border-radius: 8px; width: 520px; max-width: 90%; max-height: 85vh; display: flex; flex-direction: column; border: 1px solid #333;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <h3 id="move-modal-title" style="margin: 0; font-size: 16px; font-family: monospace;">Mover item para...</h3>
+                <span id="move-modal-close" role="button" tabindex="0" style="cursor: pointer; font-size: 22px; color: #aaa;">&times;</span>
+            </div>
+            
+            <div style="display: flex; gap: 8px; margin-bottom: 10px; align-items: center;">
+                <button id="move-btn-back" class="tool-btn" title="Voltar pasta">⬆</button>
+                <button id="move-btn-new-folder" class="tool-btn" title="Nova Pasta">Criar Diretório</button>
+                <div style="font-family: monospace; font-size: 12px; color: #888; background: #111; padding: 6px 10px; border-radius: 4px; flex: 1; overflow: hidden; text-overflow: ellipsis;" id="move-current-path">/</div>
+            </div>
+
+            <div id="move-explorer-grid" style="flex: 1; overflow-y: auto; border: 1px solid #333; padding: 8px; min-height: 220px; max-height: 320px; background: rgba(0,0,0,0.3); border-radius: 4px; display: flex; flex-direction: column; gap: 4px;">
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 15px;">
+                <button id="move-btn-cancel" class="tool-btn" style="padding: 6px 14px;">Cancelar</button>
+                <button id="move-btn-confirm" class="tool-btn" style="background: #2563eb; color: white; padding: 6px 14px;">Mover para cá</button>
+            </div>
+        </div>
+    </div>
+
     <script src="app.js"></script>
 </body>
 </html>

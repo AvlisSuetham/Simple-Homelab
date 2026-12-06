@@ -15,6 +15,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const modalTitle = document.getElementById('modal-title');
     const modalClose = document.getElementById('modal-close');
 
+    // Elementos do Mini Explorador (Mover)
+    const moveModal = document.getElementById('move-modal');
+    const moveModalClose = document.getElementById('move-modal-close');
+    const moveBtnCancel = document.getElementById('move-btn-cancel');
+    const moveBtnConfirm = document.getElementById('move-btn-confirm');
+    const moveBtnBack = document.getElementById('move-btn-back');
+    const moveBtnNewFolder = document.getElementById('move-btn-new-folder');
+    const moveCurrentPathLabel = document.getElementById('move-current-path');
+    const moveExplorerGrid = document.getElementById('move-explorer-grid');
+
+    let moveModalPath = '';
+    let targetItemToMove = null;
+
     function loadDirectory() {
         fetch(`api.php?dir=${encodeURIComponent(currentPath)}`)
             .then(res => res.json())
@@ -67,7 +80,6 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <img src="${thumbUrl}" alt="${item.name}" loading="lazy">
                             </div>`;
                     } else if (item.category === 'Vídeos') {
-                        // "#t=0.5" instrui o navegador a carregar o frame em 0.5s como miniatura sem baixar o vídeo inteiro
                         previewHtml = `
                             <div class="item-thumb item-thumb-video">
                                 <video src="${fileUrl}#t=0.5" preload="metadata" muted playsinline></video>
@@ -139,27 +151,12 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         });
 
-        // Mover item para outro diretório
+        // Mover item (Abre o mini explorador)
         document.querySelectorAll('.btn-move').forEach(btn => {
             btn.onclick = function(e) {
                 e.stopPropagation();
                 const itemName = this.getAttribute('data-name');
-                const destDir = prompt(
-                    `Mover "${itemName}" para qual pasta?\n(Caminho relativo a storage/, ex: "fotos/2026" ou deixe vazio para a raiz):`,
-                    ''
-                );
-                if (destDir === null) return;
-
-                const formData = new FormData();
-                formData.append('move_item', itemName);
-                formData.append('destination_dir', destDir.trim());
-
-                fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData })
-                    .then(res => res.json())
-                    .then(data => {
-                        if (data.success) loadDirectory();
-                        else alert(data.message || 'Erro ao mover o item.');
-                    });
+                openMoveModal(itemName);
             };
         });
 
@@ -175,6 +172,130 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         });
     }
+
+    // --- LÓGICA DO MINI EXPLORADOR PARA MOVER ITENS ---
+    function openMoveModal(itemName) {
+        targetItemToMove = itemName;
+        moveModalPath = '';
+        document.getElementById('move-modal-title').textContent = `Mover "${itemName}" para:`;
+        moveModal.style.display = 'flex';
+        loadMoveModalDirectory();
+    }
+
+    function closeMoveModal() {
+        moveModal.style.display = 'none';
+        targetItemToMove = null;
+    }
+
+    moveModalClose.onclick = closeMoveModal;
+    moveBtnCancel.onclick = closeMoveModal;
+    moveModal.onclick = (e) => { if (e.target === moveModal) closeMoveModal(); };
+
+    function loadMoveModalDirectory() {
+        fetch(`api.php?dir=${encodeURIComponent(moveModalPath)}`)
+            .then(res => res.json())
+            .then(data => {
+                moveExplorerGrid.innerHTML = '';
+                moveModalPath = data.currentDir;
+                moveCurrentPathLabel.textContent = '/' + moveModalPath;
+
+                const items = data.items || [];
+
+                if (items.length === 0) {
+                    moveExplorerGrid.innerHTML = `<div style="text-align:center; padding:20px; color:#666; font-family:monospace; font-size:12px;">Pasta vazia.</div>`;
+                    return;
+                }
+
+                items.forEach(item => {
+                    const isDir = item.type === 'directory';
+                    const row = document.createElement('div');
+                    row.className = 'move-grid-row';
+                    row.style.cssText = `display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: rgba(255,255,255,0.03); border-radius: 4px; cursor: ${isDir ? 'pointer' : 'default'}; font-family: monospace; font-size: 13px; color: ${isDir ? '#fff' : '#888'};`;
+                    
+                    const icon = isDir ? '📁' : '📄';
+                    
+                    row.innerHTML = `
+                        <div style="display: flex; align-items: center; gap: 8px; flex: 1; overflow: hidden;">
+                            <span>${icon}</span>
+                            <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${item.name}">${item.name}</span>
+                        </div>
+                        <button class="btn-quick-delete-mini" data-name="${item.name}" title="Excluir" style="background: transparent; border: none; color: #ff5555; cursor: pointer; font-size: 14px; padding: 2px 6px;">&times;</button>
+                    `;
+
+                    // Navega se for diretório
+                    if (isDir) {
+                        row.onclick = (e) => {
+                            if (e.target.classList.contains('btn-quick-delete-mini')) return;
+                            moveModalPath = moveModalPath ? `${moveModalPath}/${item.name}` : item.name;
+                            loadMoveModalDirectory();
+                        };
+                    }
+
+                    // Botão de deletar arquivo ou pasta direto pelo mini explorador
+                    row.querySelector('.btn-quick-delete-mini').onclick = (e) => {
+                        e.stopPropagation();
+                        const tipo = isDir ? 'a pasta e todo o seu conteúdo' : 'o arquivo';
+                        if (confirm(`Deseja apagar permanentemente ${tipo} "${item.name}"?`)) {
+                            fetch(`api.php?dir=${encodeURIComponent(moveModalPath)}&delete=${encodeURIComponent(item.name)}`)
+                                .then(() => {
+                                    loadMoveModalDirectory();
+                                    // Caso apague algo na pasta atual onde o usuário está no fundo, atualiza também
+                                    if (moveModalPath === currentPath) loadDirectory();
+                                });
+                        }
+                    };
+
+                    moveExplorerGrid.appendChild(row);
+                });
+            });
+    }
+
+    // Botão Voltar no mini explorador
+    moveBtnBack.onclick = () => {
+        if (!moveModalPath) return;
+        const segments = moveModalPath.split('/');
+        segments.pop();
+        moveModalPath = segments.join('/');
+        loadMoveModalDirectory();
+    };
+
+    // Criar nova pasta dentro do mini explorador
+    moveBtnNewFolder.onclick = () => {
+        const folderName = prompt("Nome da nova pasta:");
+        if (!folderName) return;
+        const formData = new FormData();
+        formData.append('new_folder', folderName.trim());
+        fetch(`api.php?dir=${encodeURIComponent(moveModalPath)}`, { method: 'POST', body: formData })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    loadMoveModalDirectory();
+                    if (moveModalPath === currentPath) loadDirectory();
+                } else {
+                    alert(data.message || 'Erro ao criar pasta.');
+                }
+            });
+    };
+
+    // Confirmar a ação de mover
+    moveBtnConfirm.onclick = () => {
+        if (!targetItemToMove) return;
+
+        const formData = new FormData();
+        formData.append('move_item', targetItemToMove);
+        formData.append('destination_dir', moveModalPath);
+
+        fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    closeMoveModal();
+                    loadDirectory();
+                } else {
+                    alert(data.message || 'Erro ao mover o item.');
+                }
+            });
+    };
 
     // Controle do Lightbox
     function openMediaModal(htmlContent, title) {
