@@ -35,15 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     
                     if (storageProgressEl) {
                         storageProgressEl.style.width = `${info.percentage}%`;
-                        
-                        // Alerta crítico visual se passar de 90% de uso
-                        if (info.percentage > 90) {
-                            storageProgressEl.style.boxShadow = '0 0 10px #ff007f';
-                            storageProgressEl.style.background = 'var(--pink-accent)';
-                        } else {
-                            storageProgressEl.style.boxShadow = '0 0 8px var(--cyan-accent)';
-                            storageProgressEl.style.background = 'linear-gradient(90deg, var(--cyan-accent), var(--pink-accent))';
-                        }
+                        storageProgressEl.classList.toggle('is-critical', info.percentage > 90);
                     }
                 }
                 // ------------------------------------
@@ -63,26 +55,35 @@ document.addEventListener('DOMContentLoaded', () => {
                     itemDiv.setAttribute('data-type', item.type);
                     itemDiv.setAttribute('data-category', item.category);
 
-                    // Define o ícone grande com base no tipo de arquivo
-                    let icon = '📄';
-                    let iconClass = 'item-file';
+                    const fileUrl = `storage/${currentPath ? currentPath + '/' : ''}${encodeURIComponent(item.name)}`;
+                    let previewHtml = '';
 
                     if (item.type === 'directory') {
-                        icon = '📁';
-                        iconClass = 'item-folder';
+                        previewHtml = `<div class="item-icon item-folder">📁</div>`;
                     } else if (item.category === 'Imagens') {
-                        icon = '🖼️';
-                        iconClass = 'item-media';
+                        const thumbUrl = `api.php?dir=${encodeURIComponent(currentPath)}&thumbnail=${encodeURIComponent(item.name)}`;
+                        previewHtml = `
+                            <div class="item-thumb">
+                                <img src="${thumbUrl}" alt="${item.name}" loading="lazy">
+                            </div>`;
                     } else if (item.category === 'Vídeos') {
-                        icon = '🎬';
-                        iconClass = 'item-media';
-                    } else if (item.category === 'Compactados') {
-                        icon = '📦';
+                        // "#t=0.5" instrui o navegador a carregar o frame em 0.5s como miniatura sem baixar o vídeo inteiro
+                        previewHtml = `
+                            <div class="item-thumb item-thumb-video">
+                                <video src="${fileUrl}#t=0.5" preload="metadata" muted playsinline></video>
+                                <span class="video-badge">▶</span>
+                            </div>`;
+                    } else {
+                        previewHtml = `<div class="item-icon item-file">📄</div>`;
                     }
 
                     itemDiv.innerHTML = `
-                        <button class="btn-quick-delete" data-name="${item.name}" title="Excluir">&times;</button>
-                        <div class="item-icon ${iconClass}">${icon}</div>
+                        <div class="item-actions-top">
+                            <button class="btn-action btn-rename" data-name="${item.name}" title="Renomear">✎</button>
+                            <button class="btn-action btn-move" data-name="${item.name}" title="Mover para...">⇄</button>
+                            <button class="btn-quick-delete" data-name="${item.name}" title="Excluir">&times;</button>
+                        </div>
+                        ${previewHtml}
                         <div class="item-name" title="${item.name}">${item.name}</div>
                     `;
                     explorerGrid.appendChild(itemDiv);
@@ -109,7 +110,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else if (category === 'Vídeos') {
                     openMediaModal(`<video src="${fileUrl}" class="modal-content" controls autoplay></video>`, name);
                 } else {
-                    // Arquivos comuns fazem download direto
                     const a = document.createElement('a');
                     a.href = fileUrl;
                     a.download = name;
@@ -118,10 +118,55 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         });
 
+        // Renomear item
+        document.querySelectorAll('.btn-rename').forEach(btn => {
+            btn.onclick = function(e) {
+                e.stopPropagation();
+                const oldName = this.getAttribute('data-name');
+                const newName = prompt(`Novo nome para "${oldName}":`, oldName);
+                if (!newName || newName.trim() === '' || newName === oldName) return;
+
+                const formData = new FormData();
+                formData.append('old_name', oldName);
+                formData.append('new_name', newName.trim());
+
+                fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData })
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.success) loadDirectory();
+                        else alert(data.message || 'Erro ao renomear.');
+                    });
+            };
+        });
+
+        // Mover item para outro diretório
+        document.querySelectorAll('.btn-move').forEach(btn => {
+            btn.onclick = function(e) {
+                e.stopPropagation();
+                const itemName = this.getAttribute('data-name');
+                const destDir = prompt(
+                    `Mover "${itemName}" para qual pasta?\n(Caminho relativo a storage/, ex: "fotos/2026" ou deixe vazio para a raiz):`,
+                    ''
+                );
+                if (destDir === null) return;
+
+                const formData = new FormData();
+                formData.append('move_item', itemName);
+                formData.append('destination_dir', destDir.trim());
+
+                fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData })
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.success) loadDirectory();
+                        else alert(data.message || 'Erro ao mover o item.');
+                    });
+            };
+        });
+
         // Botão flutuante de deletar item
         document.querySelectorAll('.btn-quick-delete').forEach(btn => {
             btn.onclick = function(e) {
-                e.stopPropagation(); // Impede o clique de ativar a abertura do arquivo/pasta
+                e.stopPropagation();
                 const name = this.getAttribute('data-name');
                 if (confirm(`Remover permanentemente "${name}"?`)) {
                     fetch(`api.php?dir=${encodeURIComponent(currentPath)}&delete=${encodeURIComponent(name)}`)
@@ -140,13 +185,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function closeMediaModal() {
         mediaModal.style.display = 'none';
-        modalBody.innerHTML = ''; // Limpa para parar a reprodução do vídeo em background
+        modalBody.innerHTML = '';
     }
 
     modalClose.onclick = closeMediaModal;
     mediaModal.onclick = (e) => { if (e.target === mediaModal) closeMediaModal(); };
 
-    // Lógica de navegação para subida de nível (Voltar) - Otimizada para Mobile e Desktop
+    // Lógica de navegação para subida de nível (Voltar)
     const handleBackNavigation = (e) => {
         if (e) e.preventDefault(); 
         if (!currentPath) return;
@@ -157,7 +202,6 @@ document.addEventListener('DOMContentLoaded', () => {
         loadDirectory();
     };
 
-    // Vincula listeners rápidos baseados em ponteiros para mitigar delay de toque no mobile
     if (window.PointerEvent) {
         btnBack.addEventListener('pointerdown', handleBackNavigation);
     } else {
@@ -175,15 +219,30 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // Envio de Arquivos
-    fileInput.onchange = () => { if(fileInput.files.length > 0) document.getElementById('btn-submit-upload').click(); };
+    function uploadFile(file) {
+        const formData = new FormData();
+        formData.append('file', file);
+        itemCounter.textContent = `Enviando "${file.name}"...`;
+
+        fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData })
+            .then(async (res) => {
+                let data = {};
+                try { data = await res.json(); } catch (e) { /* resposta não-JSON */ }
+                if (!res.ok || data.success === false) {
+                    throw new Error(data.message || `O servidor respondeu com erro ${res.status}.`);
+                }
+            })
+            .catch((err) => alert(`Falha no upload: ${err.message}`))
+            .finally(() => {
+                fileInput.value = '';
+                loadDirectory();
+            });
+    }
+
+    fileInput.onchange = () => { if (fileInput.files.length > 0) uploadFile(fileInput.files[0]); };
     uploadForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        const formData = new FormData();
-        formData.append('file', fileInput.files[0]);
-        fetch(`api.php?dir=${encodeURIComponent(currentPath)}`, { method: 'POST', body: formData }).then(() => {
-            fileInput.value = '';
-            loadDirectory();
-        });
+        if (fileInput.files.length > 0) uploadFile(fileInput.files[0]);
     });
 
     loadDirectory();

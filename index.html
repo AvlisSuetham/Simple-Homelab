@@ -10,46 +10,57 @@
 
     <div class="explorer-window">
         <header class="toolbar">
+            <div class="brand">
+                <span class="brand-mark"></span>
+                Sophira
+            </div>
             <div class="nav-controls">
-                <button id="btn-back" class="tool-btn" title="Voltar">⬅</button>
-                <button id="btn-new-folder" class="tool-btn" title="Nova Pasta">📁+</button>
+                <button id="btn-back" class="tool-btn" title="Voltar" aria-label="Voltar">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
+                </button>
+                <button id="btn-new-folder" class="tool-btn" title="Nova Pasta" aria-label="Nova Pasta">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v4M10 13h4"/></svg>
+                </button>
             </div>
             <div class="address-bar">
                 <span class="root-label">storage/</span>
                 <input type="text" id="current-path" readonly value="">
             </div>
             <form id="upload-form" class="inline-upload">
-                <input type="file" id="file-input" required style="display:none;">
-                <label for="file-input" class="tool-btn upload-label">📤 Upload</label>
+                <input type="file" id="file-input" class="visually-hidden">
+                <label for="file-input" class="tool-btn upload-label">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+                    Upload
+                </label>
                 <button type="submit" id="btn-submit-upload" style="display:none;"></button>
             </form>
         </header>
 
         <main class="file-view">
             <div id="explorer-grid" class="explorer-grid">
-                </div>
+            </div>
         </main>
 
         <footer class="statusbar">
             <div class="status-left">
                 <span id="item-counter">0 itens encontrados</span>
             </div>
-            
+
             <div class="storage-widget">
                 <span id="storage-text">Calculando espaço...</span>
                 <div class="progress-bar-container">
                     <div id="storage-progress" class="progress-bar-fill" style="width: 0%"></div>
                 </div>
             </div>
-            
+
             <span>Homelab Embedded // Max Perf</span>
         </footer>
     </div>
 
     <div id="media-modal" class="modal">
-        <span class="modal-close" id="modal-close">&times;</span>
+        <span class="modal-close" id="modal-close" role="button" tabindex="0" aria-label="Fechar">&times;</span>
         <div id="modal-body">
-            </div>
+        </div>
         <div id="modal-title" class="modal-title"></div>
     </div>
 

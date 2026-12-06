@@ -1,70 +1,165 @@
+/* ==========================================================
+   Sophira Explorer
+   ========================================================== */
+
 :root {
-    --bg-window: #0c0e14;
-    --bg-toolbar: #141824;
-    --bg-view: #10121d;
-    --border-color: #22293f;
-    --text-main: #d1d5db;
-    --cyan-accent: #00f0ff;
-    --pink-accent: #ff007f;
+    --page:        #d9dee6;
+    --surface:     #f6f7f9;
+    --surface-2:   #ffffff;
+    --sunken:      #eceff3;
+    --line:        #d3d9e2;
+    --ink:         #151a23;
+    --ink-soft:    #5d6677;
+    --action:      #2740ff;
+    --action-soft: #e4e8ff;
+    --danger:      #e03131;
+    --amber:       #ffb703;
+    --amber-deep:  #e09500;
+    --font-ui:   "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Roboto, sans-serif;
+    --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-    background-color: #050608;
-    color: var(--text-main);
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    font-size: 13px;
-    padding: 15px;
+    background: var(--page);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.4;
+    padding: 18px;
+    -webkit-font-smoothing: antialiased;
 }
 
-/* Janela Principal */
+/* ---------- Janela ---------- */
 .explorer-window {
-    background-color: var(--bg-window);
-    border: 1px solid var(--border-color);
-    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    background: var(--surface);
+    border-radius: 14px;
+    box-shadow: 0 1px 0 #fff inset, 0 2px 4px rgba(21, 26, 35, .06), 0 18px 40px rgba(21, 26, 35, .14);
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 30px);
+    height: calc(100vh - 36px);
+    overflow: hidden;
 }
 
-/* Barra de Ferramentas */
+/* ---------- Cabeçalho ---------- */
 .toolbar {
-    background-color: var(--bg-toolbar);
-    border-bottom: 1px solid var(--border-color);
-    padding: 8px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 14px;
 }
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding-right: 14px;
+    margin-right: 2px;
+    border-right: 1px solid var(--line);
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: -.01em;
+    white-space: nowrap;
+}
+.brand-mark {
+    width: 22px; height: 22px;
+    border-radius: 6px;
+    background: var(--action);
+    position: relative;
+}
+.brand-mark::after {
+    content: "";
+    position: absolute;
+    left: 5px; top: 5px; right: 5px; bottom: 5px;
+    border: 2px solid #fff;
+    border-radius: 2px;
+    border-top-right-radius: 7px;
+}
+
 .nav-controls { display: flex; gap: 4px; }
+
 .tool-btn {
-    background: #1c2135; border: 1px solid var(--border-color); color: var(--text-main);
-    padding: 5px 12px; cursor: pointer; font-weight: bold; border-radius: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 36px;
+    min-width: 36px;
+    padding: 0 10px;
+    background: transparent;
+    color: var(--ink);
+    border: 1px solid transparent;
+    border-radius: 9px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .12s, color .12s, border-color .12s;
 }
-.tool-btn:hover { border-color: var(--cyan-accent); color: var(--cyan-accent); }
-.upload-label { display: inline-block; font-size: 12px; }
+.tool-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+.tool-btn:hover { background: var(--sunken); }
+.tool-btn:active { background: var(--line); }
+.tool-btn:focus-visible,
+.modal-close:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 
+/* Barra de endereço */
 .address-bar {
-    background-color: var(--bg-view); border: 1px solid var(--border-color);
-    flex-grow: 1; display: flex; align-items: center; padding: 4px 8px;
+    flex-grow: 1;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    background: var(--sunken);
+    border-radius: 9px;
+    box-shadow: inset 0 0 0 1px transparent;
+    transition: box-shadow .12s;
 }
-.root-label { color: var(--pink-accent); font-weight: bold; margin-right: 4px; font-family: monospace;}
-#current-path { background: transparent; border: none; color: var(--text-main); font-family: monospace; width: 100%; outline: none; }
+.address-bar:hover { box-shadow: inset 0 0 0 1px var(--line); }
+.root-label {
+    color: var(--action);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+}
+#current-path {
+    background: transparent;
+    border: none;
+    outline: none;
+    width: 100%;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 13px;
+}
 
-/* NOVO: Grid de Ícones Grandes (Estilo Windows Explorer) */
+/* Upload = ação principal */
+.inline-upload { display: flex; }
+.upload-label {
+    display: inline-flex;
+    background: var(--action);
+    color: #fff;
+    padding: 0 16px;
+    box-shadow: 0 1px 2px rgba(39, 64, 255, .35);
+}
+.upload-label:hover { background: #1d33e6; }
+.upload-label:active { background: #162bcc; }
+
+/* ---------- Área de arquivos ---------- */
 .file-view {
-    background-color: var(--bg-view);
     flex-grow: 1;
     overflow-y: auto;
-    padding: 20px;
+    padding: 22px 20px;
+    background: linear-gradient(var(--surface), var(--surface)) padding-box;
+    scrollbar-width: thin;
+    scrollbar-color: #b9c1cf transparent;
 }
 
 .explorer-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(110px, 110px));
-    gap: 20px;
-    justify-content: center;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 8px;
+    align-content: start;
 }
 
 .grid-item {
@@ -72,131 +167,302 @@ body {
     flex-direction: column;
     align-items: center;
     text-align: center;
-    padding: 10px;
+    padding: 16px 8px 12px;
+    border-radius: 12px;
     border: 1px solid transparent;
     cursor: pointer;
     position: relative;
     user-select: none;
+    transition: background .12s, border-color .12s;
 }
 .grid-item:hover {
-    background-color: rgba(0, 240, 255, 0.05);
-    border-color: rgba(0, 240, 255, 0.2);
+    background: var(--action-soft);
+    border-color: rgba(39, 64, 255, .22);
 }
-
-/* Ícones Grandes */
-.item-icon {
-    font-size: 40px;
-    margin-bottom: 8px;
-    line-height: 1;
-    transition: transform 0.1s ease;
-}
-.grid-item:hover .item-icon { transform: scale(1.05); }
-.item-folder { color: #f4b400; text-shadow: 0 0 10px rgba(244, 180, 0, 0.2); }
-.item-file { color: #5f9ea0; }
-.item-media { color: var(--cyan-accent); text-shadow: 0 0 10px rgba(0, 240, 255, 0.3); }
+.grid-item:active { background: #d6dcff; }
 
 .item-name {
-    font-size: 12px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
     word-break: break-all;
     display: -webkit-box;
-    -webkit-line-clamp: 2; /* Tranca o nome em no máximo 2 linhas */
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-    color: var(--text-main);
+    color: var(--ink);
 }
 
-/* Botão Flutuante de Deletar (Aparece no Hover) */
-.btn-quick-delete {
+/* ----------------------------------------------------------
+   Miniaturas de Fotos e Vídeos
+   ---------------------------------------------------------- */
+.item-thumb {
+    position: relative;
+    width: 68px;
+    height: 54px;
+    margin-bottom: 10px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    box-shadow: 0 4px 10px rgba(21, 26, 35, .10);
+    transition: transform .15s ease;
+}
+.grid-item:hover .item-thumb { transform: translateY(-2px); }
+
+.item-thumb img,
+.item-thumb video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.item-thumb-video {
+    background: #151a23;
+}
+
+.video-badge {
     position: absolute;
-    top: 2px;
-    right: 2px;
-    background: var(--pink-accent);
-    color: white;
-    border: none;
-    border-radius: 2px;
-    width: 18px;
-    height: 18px;
+    inset: 0;
+    margin: auto;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: rgba(21, 26, 35, .72);
+    color: #fff;
     font-size: 10px;
-    font-weight: bold;
-    cursor: pointer;
-    display: none;
+    display: flex;
     align-items: center;
     justify-content: center;
+    padding-left: 2px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+    pointer-events: none;
+}
+
+/* ----------------------------------------------------------
+   Ícones desenhados em CSS (Pastas e Arquivos Comuns)
+   ---------------------------------------------------------- */
+.item-icon {
+    position: relative;
+    display: block;
+    width: 60px;
+    height: 52px;
+    margin-bottom: 10px;
+    font-size: 0;
+    line-height: 0;
+    color: transparent;
+    text-shadow: none;
+    filter: none;
+    transition: transform .15s ease;
+}
+.grid-item:hover .item-icon { transform: translateY(-2px); }
+
+/* Pasta */
+.item-icon.item-folder::before {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; bottom: 0; top: 8px;
+    background: linear-gradient(180deg, #ffc933, var(--amber));
+    border-radius: 3px 9px 9px 9px;
+    box-shadow: 0 2px 0 var(--amber-deep), 0 6px 10px rgba(224, 149, 0, .25);
+}
+.item-icon.item-folder::after {
+    content: "";
+    position: absolute;
+    left: 0; top: 0;
+    width: 26px; height: 14px;
+    background: var(--amber-deep);
+    border-radius: 6px 6px 0 0;
+}
+
+/* Arquivo comum */
+.item-icon.item-file::before {
+    content: "";
+    position: absolute;
+    left: 10px; right: 10px; top: 0; bottom: 0;
+    background:
+        linear-gradient(var(--line), var(--line)) 8px 26px / 20px 2px no-repeat,
+        linear-gradient(var(--line), var(--line)) 8px 33px / 24px 2px no-repeat,
+        linear-gradient(var(--line), var(--line)) 8px 40px / 14px 2px no-repeat,
+        var(--surface-2);
+    border: 1.5px solid #aeb7c6;
+    border-radius: 5px 12px 5px 5px;
+    box-shadow: 0 6px 10px rgba(21, 26, 35, .08);
+}
+.item-icon.item-file::after {
+    content: "";
+    position: absolute;
+    right: 10px; top: 0;
+    width: 13px; height: 13px;
+    background: linear-gradient(225deg, var(--surface) 50%, #aeb7c6 50%);
+    border-bottom-left-radius: 4px;
+    border-top-right-radius: 12px;
+}
+
+/* ---------- Botões de ação rápida (Renomear, Mover, Deletar) ---------- */
+.item-actions-top {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: none;
+    gap: 3px;
     z-index: 10;
 }
-.grid-item:hover .btn-quick-delete { display: flex; }
+.grid-item:hover .item-actions-top { display: flex; }
 
-/* NOVO: Modal de Visualização (Lightbox) */
+.btn-action,
+.btn-quick-delete {
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-2);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 2px 5px rgba(21, 26, 35, .12);
+    transition: background .12s, color .12s, border-color .12s;
+}
+
+.btn-action:hover {
+    background: var(--action);
+    color: #fff;
+    border-color: var(--action);
+}
+
+.btn-quick-delete {
+    color: var(--danger);
+    border-color: #f1b7b7;
+}
+.btn-quick-delete:hover {
+    background: var(--danger);
+    color: #fff;
+    border-color: var(--danger);
+}
+
+/* ---------- Modal ---------- */
 .modal {
     display: none;
     position: fixed;
-    top: 0; left: 0; width: 100%; height: 100%;
-    background-color: rgba(5, 6, 8, 0.95);
+    inset: 0;
     z-index: 100;
+    background: rgba(21, 26, 35, .82);
     align-items: center;
     justify-content: center;
     flex-direction: column;
+    animation: modal-in .16s ease-out;
 }
-.modal-content {
+@keyframes modal-in { from { opacity: 0; } to { opacity: 1; } }
+
+.modal-content,
+#modal-body img,
+#modal-body video {
     max-width: 90%;
     max-height: 80vh;
-    box-shadow: 0 0 30px rgba(0,0,0,0.8);
-    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--surface-2);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
 }
+#modal-body { display: flex; justify-content: center; max-width: 100%; }
+
 .modal-close {
     position: absolute;
-    top: 20px; right: 30px;
-    font-size: 30px; color: var(--pink-accent);
-    cursor: pointer; font-weight: bold;
+    top: 18px; right: 22px;
+    width: 40px; height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-2);
+    color: var(--ink);
+    border-radius: 10px;
+    font-size: 24px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background .12s, color .12s;
 }
+.modal-close:hover { background: var(--danger); color: #fff; }
+
 .modal-title {
-    margin-top: 15px; color: var(--text-main); font-family: monospace; font-size: 14px;
+    margin-top: 16px;
+    padding: 6px 14px;
+    background: var(--surface-2);
+    color: var(--ink);
+    border-radius: 8px;
+    font-family: var(--font-mono);
+    font-size: 13px;
 }
 
-/* Rodapé */
+/* ---------- Barra de status ---------- */
 .statusbar {
-    background-color: var(--bg-toolbar); border-top: 1px solid var(--border-color);
-    padding: 4px 12px; display: flex; justify-content: space-between; font-size: 11px; color: #626d8a;
-}
-
-/* Customização da Barra de Status e Armazenamento */
-.statusbar {
-    background-color: var(--bg-toolbar);
-    border-top: 1px solid var(--border-color);
-    padding: 6px 12px;
+    background: var(--surface-2);
+    border-top: 1px solid var(--line);
+    padding: 9px 16px;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 11px;
-    color: #626d8a;
+    gap: 16px;
+    font-size: 12px;
+    color: var(--ink-soft);
 }
+#item-counter { font-variant-numeric: tabular-nums; }
 
 .storage-widget {
     display: flex;
     align-items: center;
-    gap: 10px;
-    background: rgba(5, 6, 8, 0.4);
-    padding: 2px 8px;
-    border: 1px solid rgba(34, 41, 63, 0.6);
+    gap: 12px;
 }
-
 #storage-text {
-    font-family: monospace;
-    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink);
 }
-
 .progress-bar-container {
-    width: 120px;
-    height: 6px;
-    background-color: #1a1f33;
-    border-radius: 1px;
+    width: 140px;
+    height: 8px;
+    background: var(--sunken);
+    border-radius: 4px;
     overflow: hidden;
-    border: 1px solid rgba(255,255,255,0.05);
+    box-shadow: inset 0 0 0 1px var(--line);
 }
-
 .progress-bar-fill {
     height: 100%;
-    background: linear-gradient(90deg, var(--cyan-accent), var(--pink-accent));
-    box-shadow: 0 0 8px var(--cyan-accent);
-    transition: width 0.4s cubic-bezier(0.1, 0.8, 0.25, 1);
+    background: var(--action);
+    border-radius: 4px;
+    transition: width .4s cubic-bezier(.2, .8, .25, 1);
+}
+
+.progress-bar-fill.is-critical { background: var(--danger); }
+
+.visually-hidden {
+    position: absolute;
+    width: 1px; height: 1px;
+    margin: -1px; padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* ---------- Responsivo ---------- */
+@media (max-width: 720px) {
+    body { padding: 0; }
+    .explorer-window { height: 100vh; border-radius: 0; }
+    .toolbar { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+    .brand { border-right: none; padding-right: 0; flex: 1; }
+    .address-bar { order: 4; flex-basis: 100%; }
+    .file-view { padding: 12px; }
+    .explorer-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+    .statusbar { flex-wrap: wrap; justify-content: center; }
+    .statusbar > span:last-child { display: none; }
+    .item-actions-top { display: flex; } /* sem hover no toque */
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
 }
