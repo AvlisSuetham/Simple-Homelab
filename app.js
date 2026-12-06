@@ -85,6 +85,18 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <video src="${fileUrl}#t=0.5" preload="metadata" muted playsinline></video>
                                 <span class="video-badge">▶</span>
                             </div>`;
+                    } else if (item.category === 'Áudios') {
+                        // Ícone de música como fallback; se o arquivo tiver capa embutida, ela cobre o ícone
+                        const coverThumbUrl = `api.php?dir=${encodeURIComponent(currentPath)}&cover=${encodeURIComponent(item.name)}&thumb=1`;
+                        previewHtml = `
+                            <div class="item-thumb item-thumb-audio" style="position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; background:var(--action-soft); color:var(--action); border-color:rgba(39, 64, 255, .25);">
+                                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M9 18V5l12-2v13"/>
+                                    <circle cx="6" cy="18" r="3"/>
+                                    <circle cx="18" cy="16" r="3"/>
+                                </svg>
+                                <img src="${coverThumbUrl}" alt="" loading="lazy" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover;" onerror="this.remove()">
+                            </div>`;
                     } else {
                         previewHtml = `<div class="item-icon item-file">📄</div>`;
                     }
@@ -106,7 +118,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function bindGridEvents() {
-        // Clique no bloco para abrir pastas ou visualizar mídias
+        // Clique no bloco para abrir pastas ou visualizar/reproduzir mídias
         document.querySelectorAll('.grid-item').forEach(item => {
             item.onclick = function() {
                 const type = this.getAttribute('data-type');
@@ -121,6 +133,23 @@ document.addEventListener('DOMContentLoaded', () => {
                     openMediaModal(`<img src="${fileUrl}" class="modal-content">`, name);
                 } else if (category === 'Vídeos') {
                     openMediaModal(`<video src="${fileUrl}" class="modal-content" controls autoplay></video>`, name);
+                } else if (category === 'Áudios') {
+                    const coverUrl = `api.php?dir=${encodeURIComponent(currentPath)}&cover=${encodeURIComponent(name)}`;
+                    openMediaModal(`
+                        <div class="audio-modal-player" style="background: var(--surface-2); padding: 28px 32px; border-radius: 14px; display: flex; flex-direction: column; align-items: center; gap: 18px; width: 420px; max-width: 90vw; box-shadow: 0 30px 80px rgba(0, 0, 0, .5);">
+                            <div class="audio-cover-box" style="position:relative; overflow:hidden; width: 68px; height: 68px; border-radius: 50%; background: var(--action-soft); color: var(--action); display: flex; align-items: center; justify-content: center;">
+                                <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M9 18V5l12-2v13"/>
+                                    <circle cx="6" cy="18" r="3"/>
+                                    <circle cx="18" cy="16" r="3"/>
+                                </svg>
+                                <img src="${coverUrl}" alt="Capa" style="display:none; position:absolute; inset:0; width:100%; height:100%; object-fit:cover;"
+                                     onload="const box = this.parentElement; box.style.width = 'min(280px, 70vw)'; box.style.height = box.style.width; box.style.borderRadius = '12px'; this.previousElementSibling.style.display = 'none'; this.style.display = 'block';"
+                                     onerror="this.remove()">
+                            </div>
+                            <audio src="${fileUrl}" controls autoplay style="width: 100%; outline: none;"></audio>
+                        </div>
+                    `, name);
                 } else {
                     const a = document.createElement('a');
                     a.href = fileUrl;
@@ -202,7 +231,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const items = data.items || [];
 
                 if (items.length === 0) {
-                    moveExplorerGrid.innerHTML = `<div style="text-align:center; padding:20px; color:#666; font-family:monospace; font-size:12px;">Pasta vazia.</div>`;
+                    moveExplorerGrid.innerHTML = `<div style="text-align:center; padding:20px; color:#5d6677; font-family:monospace; font-size:12px;">Pasta vazia.</div>`;
                     return;
                 }
 
@@ -210,16 +239,20 @@ document.addEventListener('DOMContentLoaded', () => {
                     const isDir = item.type === 'directory';
                     const row = document.createElement('div');
                     row.className = 'move-grid-row';
-                    row.style.cssText = `display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: rgba(255,255,255,0.03); border-radius: 4px; cursor: ${isDir ? 'pointer' : 'default'}; font-family: monospace; font-size: 13px; color: ${isDir ? '#fff' : '#888'};`;
+                    row.style.cursor = isDir ? 'pointer' : 'default';
                     
-                    const icon = isDir ? '📁' : '📄';
+                    let icon = '📄';
+                    if (isDir) icon = '📁';
+                    else if (item.category === 'Áudios') icon = '🎵';
+                    else if (item.category === 'Vídeos') icon = '🎬';
+                    else if (item.category === 'Imagens') icon = '🖼️';
                     
                     row.innerHTML = `
                         <div style="display: flex; align-items: center; gap: 8px; flex: 1; overflow: hidden;">
                             <span>${icon}</span>
                             <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${item.name}">${item.name}</span>
                         </div>
-                        <button class="btn-quick-delete-mini" data-name="${item.name}" title="Excluir" style="background: transparent; border: none; color: #ff5555; cursor: pointer; font-size: 14px; padding: 2px 6px;">&times;</button>
+                        <button class="btn-quick-delete-mini" data-name="${item.name}" title="Excluir">&times;</button>
                     `;
 
                     // Navega se for diretório
@@ -239,7 +272,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             fetch(`api.php?dir=${encodeURIComponent(moveModalPath)}&delete=${encodeURIComponent(item.name)}`)
                                 .then(() => {
                                     loadMoveModalDirectory();
-                                    // Caso apague algo na pasta atual onde o usuário está no fundo, atualiza também
                                     if (moveModalPath === currentPath) loadDirectory();
                                 });
                         }
@@ -305,6 +337,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function closeMediaModal() {
+        const activeMedia = modalBody.querySelector('audio, video');
+        if (activeMedia) activeMedia.pause();
         mediaModal.style.display = 'none';
         modalBody.innerHTML = '';
     }

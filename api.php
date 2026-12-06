@@ -1,6 +1,9 @@
 <?php
 $storageDir = __DIR__ . '/storage/';
 
+// Tamanho máximo (bytes) de uma capa embutida que aceitamos ler
+const COVER_MAX_BYTES = 20971520; // 20 MB
+
 if (!file_exists($storageDir)) {
     mkdir($storageDir, 0777, true);
 }
@@ -78,6 +81,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['thumbnail'])) {
         readfile($filePath);
         exit;
     }
+    http_response_code(404);
+    exit;
+}
+
+// --- Operação: Capa embutida de arquivos de áudio (Retorna imagem binária, não JSON) ---
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['cover'])) {
+    $fileName = basename($_GET['cover']);
+    $filePath = $targetDir . '/' . $fileName;
+
+    if (is_file($filePath) && getCategory($fileName) === 'Áudios') {
+        $wantThumb = isset($_GET['thumb']);
+
+        // ETag barato (mtime + tamanho): permite responder 304 sem reler o arquivo
+        $etag = '"' . md5($filePath . '|' . filemtime($filePath) . '|' . filesize($filePath) . '|' . ($wantThumb ? 't' : 'f')) . '"';
+        header('ETag: ' . $etag);
+        header('Cache-Control: no-cache');
+        header('X-Content-Type-Options: nosniff');
+        if (($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $etag) {
+            http_response_code(304);
+            exit;
+        }
+
+        $cover = extractCoverArt($filePath);
+        if ($cover) {
+            if ($wantThumb && function_exists('imagecreatefromstring')) {
+                $src = @imagecreatefromstring($cover['data']);
+                if ($src) {
+                    $w = imagesx($src);
+                    $h = imagesy($src);
+                    $scale = min(1, 240 / max($w, $h));
+                    $nw = max(1, (int)round($w * $scale));
+                    $nh = max(1, (int)round($h * $scale));
+
+                    $tmp = imagecreatetruecolor($nw, $nh);
+                    imagefill($tmp, 0, 0, imagecolorallocate($tmp, 255, 255, 255)); // fundo p/ PNG transparente
+                    imagecopyresampled($tmp, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+
+                    header('Content-Type: image/jpeg');
+                    imagejpeg($tmp, null, 80);
+                    exit;
+                }
+            }
+            // Original (modal) ou fallback caso a GD não esteja ativa
+            header('Content-Type: ' . $cover['mime']);
+            header('Content-Length: ' . strlen($cover['data']));
+            echo $cover['data'];
+            exit;
+        }
+    }
+    header_remove('ETag');
+    header_remove('Cache-Control');
     http_response_code(404);
     exit;
 }
@@ -278,6 +332,334 @@ echo json_encode([
     ]
 ]);
 
+// --- EXTRAÇÃO DE CAPAS EMBUTIDAS (ID3v2 / FLAC / MP4 / OGG) ---
+
+// Detecta o formato pelos "magic bytes" (não pela extensão) e lê só os trechos necessários.
+function extractCoverArt($path) {
+    $fh = @fopen($path, 'rb');
+    if (!$fh) return null;
+
+    $head = fread($fh, 12);
+    rewind($fh);
+    $img = null;
+
+    if (strlen($head) >= 12) {
+        if (substr($head, 0, 3) === 'ID3')        $img = coverFromId3($fh);            // MP3, AAC e afins
+        elseif (substr($head, 0, 4) === 'fLaC')   $img = coverFromFlac($fh);           // FLAC
+        elseif (substr($head, 4, 4) === 'ftyp')   $img = coverFromMp4($fh, filesize($path)); // M4A / MP4
+        elseif (substr($head, 0, 4) === 'OggS')   $img = coverFromOgg($fh);            // OGG Vorbis / Opus
+    }
+    fclose($fh);
+
+    if (!$img) return null;
+    $mime = sniffImageMime($img);
+    return $mime ? ['mime' => $mime, 'data' => $img] : null;
+}
+
+function sniffImageMime($d) {
+    if (strncmp($d, "\xFF\xD8\xFF", 3) === 0) return 'image/jpeg';
+    if (strncmp($d, "\x89PNG\r\n\x1A\n", 8) === 0) return 'image/png';
+    if (strncmp($d, 'GIF8', 4) === 0) return 'image/gif';
+    if (strlen($d) > 12 && strncmp($d, 'RIFF', 4) === 0 && substr($d, 8, 4) === 'WEBP') return 'image/webp';
+    if (strncmp($d, 'BM', 2) === 0) return 'image/bmp';
+    return null;
+}
+
+// Guarda a melhor imagem (tipo 3 = capa frontal tem prioridade). Retorna true se achou a capa frontal.
+function considerPicture(&$best, &$bestType, $type, $data) {
+    if ($best === null || ($type === 3 && $bestType !== 3)) {
+        $best = $data;
+        $bestType = $type;
+    }
+    return $bestType === 3;
+}
+
+function synchsafe($b) {
+    return ((ord($b[0]) & 0x7F) << 21) | ((ord($b[1]) & 0x7F) << 14) | ((ord($b[2]) & 0x7F) << 7) | (ord($b[3]) & 0x7F);
+}
+function u32be($d, $o) { return unpack('N', substr($d, $o, 4))[1]; }
+function u32le($d, $o) { return unpack('V', substr($d, $o, 4))[1]; }
+
+// ---------- ID3v2 (frames APIC / PIC) ----------
+function coverFromId3($fh) {
+    $hdr = fread($fh, 10);
+    if (strlen($hdr) < 10) return null;
+
+    $ver = ord($hdr[3]);
+    $flags = ord($hdr[5]);
+    if ($ver < 2 || $ver > 4) return null;
+
+    $globalUnsync = ($flags & 0x80) !== 0;
+    $tagEnd = 10 + synchsafe(substr($hdr, 6, 4));
+    $pos = 10;
+
+    // Cabeçalho estendido (v2.3 / v2.4)
+    if ($ver >= 3 && ($flags & 0x40)) {
+        $ext = fread($fh, 4);
+        if (strlen($ext) < 4) return null;
+        $pos = 10 + (($ver === 4) ? synchsafe($ext) : (u32be($ext, 0) + 4));
+    }
+
+    $hdrLen = ($ver === 2) ? 6 : 10;
+    $best = null;
+    $bestType = -1;
+
+    while ($pos + $hdrLen <= $tagEnd) {
+        fseek($fh, $pos);
+        $fhd = fread($fh, $hdrLen);
+        if (strlen($fhd) < $hdrLen || $fhd[0] === "\0") break; // chegou no padding
+
+        if ($ver === 2) {
+            $id = substr($fhd, 0, 3);
+            $size = (ord($fhd[3]) << 16) | (ord($fhd[4]) << 8) | ord($fhd[5]);
+            $fflags = 0;
+        } else {
+            $id = substr($fhd, 0, 4);
+            $size = ($ver === 4) ? synchsafe(substr($fhd, 4, 4)) : u32be($fhd, 4);
+            $fflags = unpack('n', substr($fhd, 8, 2))[1];
+        }
+
+        $dataPos = $pos + $hdrLen;
+        if ($size <= 0 || $dataPos + $size > $tagEnd) break;
+
+        if (($id === 'APIC' || $id === 'PIC') && $size <= COVER_MAX_BYTES) {
+            // v2.4: bit 0x0008 = comprimido, 0x0004 = criptografado (não suportados)
+            if (!($ver === 4 && ($fflags & 0x000C))) {
+                $data = fread($fh, $size);
+                if ($ver === 4 && ($fflags & 0x0001)) $data = substr($data, 4);          // data length indicator
+                if ($globalUnsync || ($ver === 4 && ($fflags & 0x0002))) {
+                    $data = str_replace("\xFF\x00", "\xFF", $data);                      // desfaz unsynchronisation
+                }
+                $pic = parseApic($data, $ver === 2);
+                if ($pic && considerPicture($best, $bestType, $pic['type'], $pic['data'])) return $best;
+            }
+        }
+        $pos = $dataPos + $size;
+    }
+
+    if ($best) return $best;
+
+    // Alguns arquivos FLAC têm uma tag ID3 na frente
+    fseek($fh, $tagEnd);
+    if (fread($fh, 4) === 'fLaC') {
+        fseek($fh, $tagEnd);
+        return coverFromFlac($fh);
+    }
+    return null;
+}
+
+function parseApic($d, $isV22) {
+    $len = strlen($d);
+    if ($len < 4) return null;
+
+    $enc = ord($d[0]);
+    $o = 1;
+
+    if ($isV22) {
+        $o += 3; // formato da imagem em 3 letras ("JPG", "PNG")
+    } else {
+        $end = strpos($d, "\0", $o); // MIME é sempre ISO-8859-1
+        if ($end === false) return null;
+        $o = $end + 1;
+    }
+    if ($o >= $len) return null;
+
+    $type = ord($d[$o]);
+    $o++;
+
+    // Descrição: terminador de 1 byte (ISO/UTF-8) ou 2 bytes alinhados (UTF-16)
+    if ($enc === 1 || $enc === 2) {
+        while ($o + 1 < $len && !($d[$o] === "\0" && $d[$o + 1] === "\0")) $o += 2;
+        $o += 2;
+    } else {
+        $end = strpos($d, "\0", $o);
+        if ($end === false) return null;
+        $o = $end + 1;
+    }
+
+    $img = ($o < $len) ? substr($d, $o) : '';
+
+    // Rede de segurança para taggers que gravam o encoding errado: procura a assinatura da imagem
+    if ($img === '' || sniffImageMime($img) === null) {
+        foreach (["\xFF\xD8\xFF", "\x89PNG\r\n\x1A\n"] as $sig) {
+            $p = strpos($d, $sig);
+            if ($p !== false) { $img = substr($d, $p); break; }
+        }
+    }
+    return $img !== '' ? ['type' => $type, 'data' => $img] : null;
+}
+
+// ---------- FLAC (bloco METADATA_BLOCK_PICTURE) ----------
+function coverFromFlac($fh) {
+    if (fread($fh, 4) !== 'fLaC') return null;
+
+    $best = null;
+    $bestType = -1;
+
+    for ($i = 0; $i < 512; $i++) {
+        $h = fread($fh, 4);
+        if (strlen($h) < 4) break;
+
+        $isLast = (ord($h[0]) & 0x80) !== 0;
+        $type = ord($h[0]) & 0x7F;
+        $len = (ord($h[1]) << 16) | (ord($h[2]) << 8) | ord($h[3]);
+
+        if ($type === 6 && $len > 0 && $len <= COVER_MAX_BYTES) {
+            $pic = parseFlacPicture(fread($fh, $len));
+            if ($pic && considerPicture($best, $bestType, $pic['type'], $pic['data'])) return $best;
+        } else {
+            fseek($fh, $len, SEEK_CUR);
+        }
+        if ($isLast) break;
+    }
+    return $best;
+}
+
+// Estrutura também usada pelo OGG (dentro de um comentário em base64)
+function parseFlacPicture($d) {
+    $len = strlen($d);
+    if ($len < 32) return null;
+
+    $type = u32be($d, 0);
+    $o = 4;
+    $o += 4 + u32be($d, $o);                 // MIME
+    if ($o + 4 > $len) return null;
+    $o += 4 + u32be($d, $o);                 // descrição
+    $o += 16;                                // largura, altura, profundidade, nº de cores
+    if ($o + 4 > $len) return null;
+    $dataLen = u32be($d, $o);
+    $o += 4;
+    if ($dataLen <= 0 || $o + $dataLen > $len) return null;
+
+    return ['type' => $type, 'data' => substr($d, $o, $dataLen)];
+}
+
+// ---------- MP4 / M4A (átomo moov > udta > meta > ilst > covr > data) ----------
+function coverFromMp4($fh, $fileSize) {
+    return mp4Walk($fh, 0, $fileSize, 0);
+}
+
+function mp4Walk($fh, $start, $end, $depth) {
+    if ($depth > 6) return null;
+    $pos = $start;
+
+    while ($pos + 8 <= $end) {
+        fseek($fh, $pos);
+        $h = fread($fh, 8);
+        if (strlen($h) < 8) return null;
+
+        $size = u32be($h, 0);
+        $type = substr($h, 4, 4);
+        $hdr = 8;
+
+        if ($size === 1) {                    // tamanho de 64 bits
+            $ext = fread($fh, 8);
+            if (strlen($ext) < 8) return null;
+            $size = unpack('J', $ext)[1];
+            $hdr = 16;
+        } elseif ($size === 0) {              // vai até o fim
+            $size = $end - $pos;
+        }
+        if ($size < $hdr) return null;
+
+        $bodyStart = $pos + $hdr;
+        $bodyEnd = min($end, $pos + $size);
+
+        if ($type === 'moov' || $type === 'udta' || $type === 'ilst') {
+            $r = mp4Walk($fh, $bodyStart, $bodyEnd, $depth + 1);
+            if ($r) return $r;
+        } elseif ($type === 'meta') {         // "full box": 4 bytes de versão/flags antes dos filhos
+            $r = mp4Walk($fh, $bodyStart + 4, $bodyEnd, $depth + 1);
+            if ($r) return $r;
+        } elseif ($type === 'covr') {
+            return mp4ReadCovr($fh, $bodyStart, $bodyEnd);
+        }
+        $pos += $size; // pula direto (mdat gigante não é lido)
+    }
+    return null;
+}
+
+function mp4ReadCovr($fh, $start, $end) {
+    $pos = $start;
+    while ($pos + 16 <= $end) {
+        fseek($fh, $pos);
+        $h = fread($fh, 16);
+        if (strlen($h) < 16) return null;
+
+        $size = u32be($h, 0);
+        if ($size < 16) return null;
+
+        if (substr($h, 4, 4) === 'data') {
+            $len = min($size, $end - $pos) - 16; // ponteiro já está após version/flags/locale
+            return ($len > 0 && $len <= COVER_MAX_BYTES) ? fread($fh, $len) : null;
+        }
+        $pos += $size;
+    }
+    return null;
+}
+
+// ---------- OGG Vorbis / Opus (METADATA_BLOCK_PICTURE nos comentários) ----------
+function coverFromOgg($fh) {
+    $buf = '';
+    $pktLen = 0;
+    $done = false;
+    $page = 0;
+
+    // A 1ª página só tem o cabeçalho de identificação; o pacote de comentários começa na 2ª.
+    while (!$done && strlen($buf) <= COVER_MAX_BYTES * 2) {
+        $h = fread($fh, 27);
+        if (strlen($h) < 27 || substr($h, 0, 4) !== 'OggS') break;
+
+        $nSeg = ord($h[26]);
+        $lacing = $nSeg > 0 ? fread($fh, $nSeg) : '';
+        if (strlen($lacing) < $nSeg) break;
+
+        $bodyLen = $nSeg > 0 ? array_sum(unpack('C*', $lacing)) : 0;
+        $body = $bodyLen > 0 ? fread($fh, $bodyLen) : '';
+
+        if ($page > 0) {
+            for ($i = 0; $i < $nSeg; $i++) {
+                $v = ord($lacing[$i]);
+                $pktLen += $v;
+                if ($v < 255) { $done = true; break; } // fim do pacote
+            }
+            $buf .= $body;
+        }
+        $page++;
+    }
+    if (!$done) return null;
+
+    $pkt = substr($buf, 0, $pktLen);
+    if (strncmp($pkt, 'OpusTags', 8) === 0) $o = 8;
+    elseif (strncmp($pkt, "\x03vorbis", 7) === 0) $o = 7;
+    else return null;
+
+    $len = strlen($pkt);
+    if ($o + 4 > $len) return null;
+    $o += 4 + u32le($pkt, $o);               // vendor string
+    if ($o + 4 > $len) return null;
+    $count = u32le($pkt, $o);
+    $o += 4;
+
+    $best = null;
+    $bestType = -1;
+    for ($i = 0; $i < $count && $o + 4 <= $len; $i++) {
+        $cl = u32le($pkt, $o);
+        $o += 4;
+        if ($o + $cl > $len) break;
+        $comment = substr($pkt, $o, $cl);
+        $o += $cl;
+
+        $eq = strpos($comment, '=');
+        if ($eq === false || strcasecmp(substr($comment, 0, $eq), 'METADATA_BLOCK_PICTURE') !== 0) continue;
+
+        $bin = base64_decode(substr($comment, $eq + 1), true);
+        $pic = $bin ? parseFlacPicture($bin) : null;
+        if ($pic && considerPicture($best, $bestType, $pic['type'], $pic['data'])) return $best;
+    }
+    return $best;
+}
+
 // --- FUNÇÕES AUXILIARES ---
 function cleanPath($path) { return str_replace(['//', '\\'], '/', $path); }
 
@@ -294,6 +676,7 @@ function getCategory($n) {
     if (in_array($ext, ['jpg', 'jpeg', 'png', 'svg', 'gif', 'webp'])) return 'Imagens';
     if (in_array($ext, ['zip', 'rar', '7z'])) return 'Compactados';
     if (in_array($ext, ['mp4', 'mkv', 'webm', 'mov'])) return 'Vídeos';
+    if (in_array($ext, ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma'])) return 'Áudios';
     return 'Outros';
 }
 
