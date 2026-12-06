@@ -1,0 +1,20 @@
+# VS Code
+.vscode/
+
+# Storage
+/storage/*
+!/storage/.gitkeep
+
+# Credenciais e configurações privadas
+.env
+.env.*
+!.env.example
+
+# Arquivos temporários
+*.log
+*.tmp
+*.bak
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
